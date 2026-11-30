@@ -23,7 +23,6 @@ interface PortfoliosPanelProps {
   actionLogs: AgentActionLog[];
   actingSibling: SiblingMember;
   onSelectPortfolio: (id: string) => void;
-  onOpenCreatePortfolio: () => void;
   onOpenNewBillModal: () => void;
   onToggleBillReminders: (billId: string, enabled: boolean) => Promise<void>;
   onRetirePortfolio: (portfolioId: string) => Promise<void>;
@@ -47,7 +46,6 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
   actionLogs,
   actingSibling,
   onSelectPortfolio,
-  onOpenCreatePortfolio,
   onOpenNewBillModal,
   onToggleBillReminders,
   onRetirePortfolio,
@@ -113,10 +111,16 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
 
         <button
           type="button"
-          onClick={onOpenCreatePortfolio}
-          className="self-start rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0 sm:text-sm"
+          disabled={isRetired}
+          onClick={onOpenNewBillModal}
+          title={
+            isRetired
+              ? 'Cannot add bills to a retired portfolio'
+              : 'Add a new bill on the active Portfolio page'
+          }
+          className="self-start rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 sm:text-sm"
         >
-          Create New Portfolio
+          New Bill
         </button>
       </div>
 
@@ -479,12 +483,25 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
             activeLedger.totalRemaining,
             activePortfolio.currency
           )}`,
+          ...(activeLedger.totalPending > 0
+            ? [
+                `Awaiting creator approval: ${formatCurrency(
+                  activeLedger.totalPending,
+                  activePortfolio.currency
+                )}`,
+              ]
+            : []),
           'You can still view historical bills, chat, and receipts under Retired (Read-Only) in the portfolio dropdown.',
         ]}
         confirmLabel="Retire Portfolio"
+        variant="danger"
+        error={actionError}
         busy={retiring}
         onConfirm={() => void handleConfirmRetire()}
-        onCancel={() => setRetireDialogOpen(false)}
+        onCancel={() => {
+          setActionError(null);
+          setRetireDialogOpen(false);
+        }}
       />
     </div>
   );

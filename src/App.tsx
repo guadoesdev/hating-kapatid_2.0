@@ -293,10 +293,9 @@ export default function App() {
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onOpenNewBill={handleOpenNewBill}
+        onOpenCreatePortfolio={() => setNewPortfolioOpen(true)}
         onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
         pendingCount={pendingReviewCount}
-        newBillDisabled={Boolean(activePortfolio?.retired)}
       />
 
       {loading ? (
@@ -348,7 +347,6 @@ export default function App() {
                 actionLogs={db.actionLogs}
                 actingSibling={actingSibling}
                 onSelectPortfolio={handleSelectPortfolio}
-                onOpenCreatePortfolio={() => setNewPortfolioOpen(true)}
                 onOpenNewBillModal={handleOpenNewBill}
                 onToggleBillReminders={handleToggleBillReminders}
                 onRetirePortfolio={handleRetirePortfolio}

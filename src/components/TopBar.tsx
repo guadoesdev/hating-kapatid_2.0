@@ -10,19 +10,17 @@ export type ActiveTab =
 interface TopBarProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
-  onOpenNewBill: () => void;
+  onOpenCreatePortfolio: () => void;
   onOpenMobileSidebar: () => void;
   pendingCount: number;
-  newBillDisabled?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
   onSelectTab,
-  onOpenNewBill,
+  onOpenCreatePortfolio,
   onOpenMobileSidebar,
   pendingCount,
-  newBillDisabled = false,
 }) => {
   const navItems: Array<{ id: ActiveTab; label: string }> = [
     { id: 'portfolios', label: 'Portfolios' },
@@ -104,20 +102,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action ("New Bill" -> routes to active Portfolio page) */}
+        {/* Zone 3: 1 primary action ("Create New Portfolio") */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
-            disabled={newBillDisabled}
-            onClick={onOpenNewBill}
-            title={
-              newBillDisabled
-                ? 'Cannot add bills to a retired portfolio'
-                : 'Add a new bill on the active Portfolio page'
-            }
-            className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0 sm:px-4 sm:text-sm"
+            onClick={onOpenCreatePortfolio}
+            title="Create a new household portfolio"
+            className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0 sm:px-4 sm:text-sm"
           >
-            New Bill
+            Create New Portfolio
           </button>
         </div>
       </div>
