@@ -1,0 +1,429 @@
+import React, { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { getDefaultNearingDeadlinePortfolio } from '../shared/ledger';
+import type { AppDatabase, KnowledgeDoc } from '../shared/types';
+import {
+  addKnowledgeDocument,
+  createBillInPortfolio,
+  createPortfolio,
+  fetchWorkspaceState,
+  reviewSubmission,
+  sendPortfolioMessage,
+  syncBillToGoogleCalendar,
+  triggerDailyCron,
+  triggerManualNudge,
+  updateBillSettings,
+  updatePortfolioSettings,
+} from './lib/api';
+import {
+  initWorkspaceAuth,
+  signInWithGoogleWorkspace,
+  signOutWorkspace,
+} from './lib/workspaceAuth';
+import { ChatPanel } from './components/ChatPanel';
+import { ConnectorsPanel } from './components/ConnectorsPanel';
+import { CreateBillModal } from './components/CreateBillModal';
+import { CreatePortfolioModal } from './components/CreatePortfolioModal';
+import { DocumentsPanel } from './components/DocumentsPanel';
+import { LedgerPanel } from './components/LedgerPanel';
+import { PortfoliosPanel } from './components/PortfoliosPanel';
+import { Sidebar } from './components/Sidebar';
+import { TopBar, type ActiveTab } from './components/TopBar';
+
+export default function App() {
+  const [db, setDb] = useState<AppDatabase | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [activePortfolioId, setActivePortfolioId] = useState<string>('');
+  const [actingSiblingId, setActingSiblingId] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('portfolios');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [newPortfolioOpen, setNewPortfolioOpen] = useState(false);
+  const [newBillOpen, setNewBillOpen] = useState(false);
+  const [sendingChat, setSendingChat] = useState(false);
+
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [workspaceConnected, setWorkspaceConnected] = useState(false);
+
+  useEffect(() => {
+    const unsub = initWorkspaceAuth(
+      (user, token) => {
+        setGoogleUser(user);
+        setWorkspaceConnected(Boolean(token));
+      },
+      () => {
+        setGoogleUser(null);
+        setWorkspaceConnected(false);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchWorkspaceState()
+      .then((state) => {
+        if (!mounted) return;
+        setDb(state);
+        const defaultPort =
+          getDefaultNearingDeadlinePortfolio(state.portfolios) ??
+          state.portfolios[0] ??
+          null;
+        if (defaultPort) {
+          setActivePortfolioId(defaultPort.id);
+          setActingSiblingId(defaultPort.creatorId);
+        }
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setLoadError(
+          err instanceof Error ? err.message : 'Failed to load HatingKapatid data.'
+        );
+        setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const activePortfolio =
+    db?.portfolios.find((p) => p.id === activePortfolioId) ??
+    (db ? getDefaultNearingDeadlinePortfolio(db.portfolios) : null) ??
+    db?.portfolios[0] ??
+    null;
+
+  // Keep actingSiblingId valid when switching portfolios
+  useEffect(() => {
+    if (!activePortfolio) return;
+    const exists = activePortfolio.members.some((m) => m.id === actingSiblingId);
+    if (!exists) {
+      setActingSiblingId(activePortfolio.creatorId);
+    }
+  }, [activePortfolio, actingSiblingId]);
+
+  const actingSibling =
+    activePortfolio?.members.find((m) => m.id === actingSiblingId) ??
+    activePortfolio?.members[0] ??
+    null;
+
+  const pendingReviewCount =
+    db && activePortfolio
+      ? db.submissions.filter(
+          (s) =>
+            s.portfolioId === activePortfolio.id &&
+            (s.status === 'PENDING_APPROVAL' || s.status === 'FLAGGED')
+        ).length
+      : 0;
+
+  const handleSelectPortfolio = (id: string) => {
+    setActivePortfolioId(id);
+  };
+
+  // Top-bar "New Bill" button enforces portfolio-page-only bill creation:
+  // routes to Portfolios tab focused on the active Portfolio page and opens CreateBillModal there.
+  const handleOpenNewBill = () => {
+    if (!activePortfolio) {
+      setNewPortfolioOpen(true);
+      return;
+    }
+    if (activePortfolio.retired) {
+      setActiveTab('portfolios');
+      return;
+    }
+    setActiveTab('portfolios');
+    setActingSiblingId(activePortfolio.creatorId);
+    setNewBillOpen(true);
+  };
+
+  const handleCreatePortfolio = async (
+    payload: Parameters<typeof createPortfolio>[0]
+  ) => {
+    const res = await createPortfolio(payload);
+    setDb(res.db);
+    setActivePortfolioId(res.portfolio.id);
+    setActingSiblingId(res.portfolio.creatorId);
+    setActiveTab('portfolios');
+  };
+
+  const handleCreateBill = async (
+    payload: Omit<Parameters<typeof createBillInPortfolio>[1], 'actingSiblingId'>
+  ) => {
+    if (!activePortfolio) return;
+    const res = await createBillInPortfolio(activePortfolio.id, {
+      actingSiblingId: activePortfolio.creatorId,
+      ...payload,
+    });
+    setDb(res.db);
+  };
+
+  const handleToggleBillReminders = async (billId: string, enabled: boolean) => {
+    if (!actingSibling) return;
+    const res = await updateBillSettings(billId, {
+      actingSiblingId: actingSibling.id,
+      dailyRemindersEnabled: enabled,
+    });
+    setDb(res.db);
+  };
+
+  const handleSendMessage = async (payload: {
+    text: string;
+    imageBase64?: string;
+  }) => {
+    if (!activePortfolio || !actingSibling) return;
+    setSendingChat(true);
+    try {
+      const res = await sendPortfolioMessage(activePortfolio.id, {
+        senderId: actingSibling.id,
+        text: payload.text,
+        imageBase64: payload.imageBase64,
+      });
+      setDb(res.db);
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  const handleReviewSubmission = async (
+    submissionId: string,
+    payload: {
+      action: 'approve' | 'edit_approve' | 'reject';
+      approvedAmount?: number;
+      referenceNumber?: string;
+      billId?: string;
+      rejectionReason?: string;
+    }
+  ) => {
+    if (!actingSibling) return;
+    const res = await reviewSubmission(submissionId, {
+      actingSiblingId: actingSibling.id,
+      ...payload,
+    });
+    setDb(res.db);
+  };
+
+  const handleManualNudge = async (sendEmails: boolean) => {
+    if (!activePortfolio || !actingSibling) return;
+    const res = await triggerManualNudge(activePortfolio.id, {
+      actingSiblingId: actingSibling.id,
+      sendEmails,
+    });
+    setDb(res.db);
+  };
+
+  const handleToggleDailyReminders = async (enabled: boolean) => {
+    if (!activePortfolio || !actingSibling) return;
+    const res = await updatePortfolioSettings(activePortfolio.id, {
+      actingSiblingId: actingSibling.id,
+      dailyRemindersEnabled: enabled,
+    });
+    setDb(res.db);
+  };
+
+  const handleRetirePortfolio = async (portfolioId: string) => {
+    if (!actingSibling) return;
+    const res = await updatePortfolioSettings(portfolioId, {
+      actingSiblingId: actingSibling.id,
+      retired: true,
+    });
+    setDb(res.db);
+    const nextActive = getDefaultNearingDeadlinePortfolio(res.db.portfolios);
+    if (nextActive) {
+      setActivePortfolioId(nextActive.id);
+      setActingSiblingId(nextActive.creatorId);
+    }
+  };
+
+  const handleAddSibling = async (member: {
+    name: string;
+    nickname: string;
+    email: string;
+    customShareAmount?: number;
+  }) => {
+    if (!activePortfolio || !actingSibling) return;
+    const res = await updatePortfolioSettings(activePortfolio.id, {
+      actingSiblingId: actingSibling.id,
+      addMember: member,
+    });
+    setDb(res.db);
+  };
+
+  const handleAddDocument = async (payload: {
+    title: string;
+    docType: KnowledgeDoc['docType'];
+    billId?: string;
+    content: string;
+    fileName?: string;
+  }) => {
+    if (!activePortfolio || !actingSibling) return;
+    const res = await addKnowledgeDocument(activePortfolio.id, {
+      ...payload,
+      uploadedBy: actingSibling.nickname,
+    });
+    setDb(res.db);
+  };
+
+  const handleGoogleSignIn = async () => {
+    const res = await signInWithGoogleWorkspace();
+    setGoogleUser(res.user);
+    setWorkspaceConnected(Boolean(res.accessToken));
+  };
+
+  const handleGoogleSignOut = async () => {
+    await signOutWorkspace();
+    setGoogleUser(null);
+    setWorkspaceConnected(false);
+  };
+
+  const handleSyncGoogleCalendar = async (billId: string) => {
+    const res = await syncBillToGoogleCalendar(billId);
+    setDb(res.db);
+    return res.htmlLink;
+  };
+
+  const handleRunDailyCron = async () => {
+    const res = await triggerDailyCron(workspaceConnected);
+    setDb(res.db);
+    return res.summary;
+  };
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onOpenNewBill={handleOpenNewBill}
+        onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+        pendingCount={pendingReviewCount}
+        newBillDisabled={Boolean(activePortfolio?.retired)}
+      />
+
+      {loading ? (
+        <div className="flex flex-1 items-center justify-center p-8">
+          <div className="w-full max-w-md space-y-3 rounded-xl border border-slate-200 bg-white p-6">
+            <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
+            <div className="h-4 w-full animate-pulse rounded bg-slate-100" />
+            <div className="h-4 w-3/4 animate-pulse rounded bg-slate-100" />
+          </div>
+        </div>
+      ) : loadError || !db || !activePortfolio || !actingSibling ? (
+        <div className="flex flex-1 items-center justify-center p-8">
+          <div className="max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center">
+            <h2 className="text-base font-semibold text-slate-900">
+              {loadError ? 'Unable to load workspace' : 'No household portfolios yet'}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {loadError || 'Create your first household portfolio to group bills together.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setNewPortfolioOpen(true)}
+              className="mt-4 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800"
+            >
+              Create New Portfolio
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <Sidebar
+            portfolios={db.portfolios}
+            submissions={db.submissions}
+            actionLogs={db.actionLogs}
+            activePortfolioId={activePortfolio.id}
+            actingSiblingId={actingSibling.id}
+            onSelectPortfolio={handleSelectPortfolio}
+            onSelectActingSibling={setActingSiblingId}
+            mobileOpen={mobileSidebarOpen}
+            onCloseMobile={() => setMobileSidebarOpen(false)}
+          />
+
+          <main className="min-w-0 flex-1 overflow-hidden bg-slate-50">
+            {activeTab === 'portfolios' && (
+              <PortfoliosPanel
+                portfolios={db.portfolios}
+                activePortfolio={activePortfolio}
+                submissions={db.submissions}
+                actionLogs={db.actionLogs}
+                actingSibling={actingSibling}
+                onSelectPortfolio={handleSelectPortfolio}
+                onOpenCreatePortfolio={() => setNewPortfolioOpen(true)}
+                onOpenNewBillModal={handleOpenNewBill}
+                onToggleBillReminders={handleToggleBillReminders}
+                onRetirePortfolio={handleRetirePortfolio}
+                onNavigateToChat={() => setActiveTab('chat')}
+                onNavigateToLedger={() => setActiveTab('ledger')}
+              />
+            )}
+
+            {activeTab === 'chat' && (
+              <ChatPanel
+                portfolio={activePortfolio}
+                messages={db.messages}
+                submissions={db.submissions}
+                actionLogs={db.actionLogs}
+                actingSibling={actingSibling}
+                sending={sendingChat}
+                onSendMessage={handleSendMessage}
+                onNavigateToLedger={() => setActiveTab('ledger')}
+                onNavigateToPortfolios={() => setActiveTab('portfolios')}
+              />
+            )}
+
+            {activeTab === 'ledger' && (
+              <LedgerPanel
+                portfolio={activePortfolio}
+                submissions={db.submissions}
+                actionLogs={db.actionLogs}
+                actingSibling={actingSibling}
+                workspaceConnected={workspaceConnected}
+                onReviewSubmission={handleReviewSubmission}
+                onManualNudge={handleManualNudge}
+                onToggleDailyReminders={handleToggleDailyReminders}
+                onAddSibling={handleAddSibling}
+              />
+            )}
+
+            {activeTab === 'documents' && (
+              <DocumentsPanel
+                portfolio={activePortfolio}
+                documents={db.knowledgeDocs}
+                actingSibling={actingSibling}
+                workspaceConnected={workspaceConnected}
+                onAddDocument={handleAddDocument}
+              />
+            )}
+
+            {activeTab === 'connectors' && (
+              <ConnectorsPanel
+                portfolio={activePortfolio}
+                actionLogs={db.actionLogs}
+                lastCronRunAt={db.lastCronRunAt}
+                googleUser={googleUser}
+                workspaceConnected={workspaceConnected}
+                onGoogleSignIn={handleGoogleSignIn}
+                onGoogleSignOut={handleGoogleSignOut}
+                onSyncGoogleCalendar={handleSyncGoogleCalendar}
+                onRunDailyCron={handleRunDailyCron}
+              />
+            )}
+          </main>
+        </div>
+      )}
+
+      <CreatePortfolioModal
+        open={newPortfolioOpen}
+        onClose={() => setNewPortfolioOpen(false)}
+        onCreate={handleCreatePortfolio}
+      />
+
+      <CreateBillModal
+        open={newBillOpen && activeTab === 'portfolios'}
+        portfolio={activePortfolio}
+        onClose={() => setNewBillOpen(false)}
+        onCreate={handleCreateBill}
+      />
+    </div>
+  );
+}

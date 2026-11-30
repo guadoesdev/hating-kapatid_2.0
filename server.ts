@@ -1,0 +1,854 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createServer as createViteServer } from 'vite';
+import {
+  formatCurrency,
+  generateIcsEvent,
+} from './shared/ledger';
+import type {
+  Bill,
+  ChatMessage,
+  ExpenseCategory,
+  KnowledgeDoc,
+  Portfolio,
+  SiblingMember,
+  SplitMode,
+} from './shared/types';
+import { processPortfolioChatMessage } from './server/agent';
+import {
+  runDailyReminderCron,
+  runNudgeForPortfolio,
+  startDailyReminderScheduler,
+} from './server/cron';
+import { createGoogleCalendarDueEvent } from './server/gmailTool';
+import { loadDb, saveDb, saveUploadedImage, UPLOADS_DIR } from './server/store';
+
+function getBearerToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
+const VALID_CATEGORIES = new Set<ExpenseCategory>([
+  'electricity',
+  'water',
+  'internet',
+  'mortgage',
+  'groceries',
+  'other',
+]);
+
+const VALID_SPLIT_MODES = new Set<SplitMode>(['fixed', 'custom', 'open']);
+
+function findBillInDb(
+  portfolios: Portfolio[],
+  billId: string
+): { portfolio: Portfolio; bill: Bill } | null {
+  for (const portfolio of portfolios) {
+    const bill = portfolio.bills.find((b) => b.id === billId);
+    if (bill) return { portfolio, bill };
+  }
+  return null;
+}
+
+async function bootstrap() {
+  const app = express();
+  const PORT = 3000;
+
+  app.use(express.json({ limit: '12mb' }));
+
+  // Serve uploaded proof screenshots safely
+  app.get('/api/uploads/:filename', (req, res) => {
+    const filename = path.basename(req.params.filename || '');
+    if (!filename || filename.includes('..')) {
+      return res.status(400).json({ error: 'Invalid filename' });
+    }
+    const resolved = path.resolve(UPLOADS_DIR, filename);
+    if (!resolved.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(resolved)) {
+      return res.status(404).json({ error: 'Image not found' });
+    }
+    return res.sendFile(resolved);
+  });
+
+  // Load entire workspace state
+  app.get('/api/state', (_req, res) => {
+    const db = loadDb();
+    res.json(db);
+  });
+
+  // Create a new Portfolio (grouped-bills container)
+  app.post('/api/portfolios', (req, res) => {
+    try {
+      const body = req.body as {
+        title?: string;
+        billingCycle?: string;
+        currency?: string;
+        members?: SiblingMember[];
+      };
+
+      const title = (body.title ?? '').trim();
+      if (!title) {
+        return res.status(400).json({ error: 'Portfolio title is required.' });
+      }
+
+      const members: SiblingMember[] =
+        Array.isArray(body.members) && body.members.length > 0
+          ? body.members.map((m, idx) => ({
+              id: m.id || `sib-${Date.now()}-${idx}`,
+              name: (m.name || '').trim() || `Sibling ${idx + 1}`,
+              nickname: (m.nickname || m.name || '').trim() || `Sibling ${idx + 1}`,
+              email: (m.email || '').trim(),
+              role:
+                idx === 0 || m.role === 'creator'
+                  ? ('creator' as const)
+                  : ('member' as const),
+            }))
+          : [];
+
+      if (members.length === 0) {
+        return res
+          .status(400)
+          .json({ error: 'At least one household member is required.' });
+      }
+
+      const creator = members.find((m) => m.role === 'creator') ?? members[0];
+      const portfolio: Portfolio = {
+        id: `port-${Date.now()}`,
+        title,
+        billingCycle: (body.billingCycle ?? '').trim() || 'Current Cycle',
+        currency: (body.currency ?? 'PHP').trim().toUpperCase() || 'PHP',
+        creatorId: creator.id,
+        members,
+        bills: [],
+        createdAt: new Date().toISOString(),
+      };
+
+      const db = loadDb();
+      db.portfolios.unshift(portfolio);
+
+      const welcomeMsg: ChatMessage = {
+        id: `msg-${Date.now()}-init`,
+        portfolioId: portfolio.id,
+        senderId: 'system',
+        senderName: 'HatingKapatid',
+        senderRole: 'system',
+        text: `Portfolio created: ${portfolio.title} (${portfolio.billingCycle}). Add bills on the Portfolio page, then drop payment screenshots, confirmations, or balance questions here.`,
+        createdAt: new Date().toISOString(),
+      };
+      db.messages.push(welcomeMsg);
+
+      saveDb(db);
+      return res.status(201).json({ portfolio, db });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to create portfolio.',
+      });
+    }
+  });
+
+  // Add a new Bill strictly inside an existing Portfolio
+  app.post('/api/portfolios/:id/bills', (req, res) => {
+    try {
+      const db = loadDb();
+      const portfolio = db.portfolios.find((p) => p.id === req.params.id);
+      if (!portfolio) {
+        return res.status(404).json({ error: 'Portfolio not found.' });
+      }
+      if (portfolio.retired) {
+        return res.status(409).json({
+          error: 'This portfolio is retired and archived as read-only.',
+        });
+      }
+
+      const body = req.body as {
+        actingSiblingId?: string;
+        title?: string;
+        category?: ExpenseCategory;
+        dueDate?: string;
+        splitMode?: SplitMode;
+        totalExpectedAmount?: number;
+        customShares?: Record<string, number>;
+        paymentInstructions?: string;
+        dailyRemindersEnabled?: boolean;
+      };
+
+      if (body.actingSiblingId && body.actingSiblingId !== portfolio.creatorId) {
+        return res.status(403).json({
+          error: 'Only the Portfolio Creator can add bills to this portfolio.',
+        });
+      }
+
+      const title = (body.title ?? '').trim();
+      if (!title) {
+        return res.status(400).json({ error: 'Bill title is required.' });
+      }
+      const category = body.category ?? 'other';
+      if (!VALID_CATEGORIES.has(category)) {
+        return res.status(400).json({ error: 'Invalid expense category.' });
+      }
+      const splitMode = body.splitMode ?? 'fixed';
+      if (!VALID_SPLIT_MODES.has(splitMode)) {
+        return res.status(400).json({ error: 'Invalid split mode.' });
+      }
+      const dueDate = (body.dueDate ?? '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+        return res
+          .status(400)
+          .json({ error: 'Valid due date (YYYY-MM-DD) is required.' });
+      }
+
+      let sanitizedCustomShares: Record<string, number> | undefined;
+      let totalExpectedAmount = Number(body.totalExpectedAmount ?? 0);
+
+      if (splitMode === 'custom') {
+        sanitizedCustomShares = {};
+        let sum = 0;
+        for (const m of portfolio.members) {
+          const val = Number(body.customShares?.[m.id] ?? 0);
+          const safeVal = Number.isFinite(val) && val >= 0 ? val : 0;
+          sanitizedCustomShares[m.id] = safeVal;
+          sum += safeVal;
+        }
+        totalExpectedAmount = Math.round(sum * 100) / 100;
+      }
+
+      if (!Number.isFinite(totalExpectedAmount) || totalExpectedAmount < 0) {
+        return res
+          .status(400)
+          .json({ error: 'Expected amount must be zero or positive.' });
+      }
+
+      const bill: Bill = {
+        id: `bill-${Date.now()}`,
+        portfolioId: portfolio.id,
+        title,
+        category,
+        dueDate,
+        splitMode,
+        totalExpectedAmount,
+        customShares: sanitizedCustomShares,
+        paymentInstructions:
+          (body.paymentInstructions ?? '').trim() ||
+          'Send payment proof or reference number in this portfolio chat.',
+        dailyRemindersEnabled:
+          typeof body.dailyRemindersEnabled === 'boolean'
+            ? body.dailyRemindersEnabled
+            : true,
+        createdAt: new Date().toISOString(),
+      };
+
+      portfolio.bills.push(bill);
+
+      db.messages.push({
+        id: `msg-${Date.now()}-bill`,
+        portfolioId: portfolio.id,
+        billId: bill.id,
+        senderId: 'system',
+        senderName: 'HatingKapatid',
+        senderRole: 'system',
+        text: `Added bill "${bill.title}" (${formatCurrency(
+          bill.totalExpectedAmount,
+          portfolio.currency
+        )}, due ${bill.dueDate}) to ${portfolio.title}.`,
+        createdAt: new Date().toISOString(),
+      });
+
+      saveDb(db);
+      return res.status(201).json({ bill, portfolio, db });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to create bill.',
+      });
+    }
+  });
+
+  // Update portfolio settings, add a sibling to roster, or retire portfolio
+  app.patch('/api/portfolios/:id', (req, res) => {
+    const db = loadDb();
+    const portfolio = db.portfolios.find((p) => p.id === req.params.id);
+    if (!portfolio) {
+      return res.status(404).json({ error: 'Portfolio not found.' });
+    }
+
+    const body = req.body as {
+      actingSiblingId?: string;
+      dailyRemindersEnabled?: boolean;
+      retired?: boolean;
+      addMember?: {
+        name: string;
+        nickname?: string;
+        email?: string;
+        customShareAmount?: number;
+      };
+    };
+
+    if (
+      (typeof body.retired === 'boolean' &&
+        (!body.actingSiblingId || body.actingSiblingId !== portfolio.creatorId)) ||
+      (body.actingSiblingId && body.actingSiblingId !== portfolio.creatorId)
+    ) {
+      return res.status(403).json({
+        error: 'Only the Portfolio Creator can update portfolio settings.',
+      });
+    }
+
+    if (body.retired === true) {
+      if (!portfolio.retired) {
+        portfolio.retired = true;
+        portfolio.retiredAt = new Date().toISOString();
+        for (const bill of portfolio.bills) {
+          bill.dailyRemindersEnabled = false;
+        }
+        const creator =
+          portfolio.members.find((m) => m.id === portfolio.creatorId)?.nickname ??
+          'Creator';
+        db.messages.push({
+          id: `msg-${Date.now()}-retire`,
+          portfolioId: portfolio.id,
+          senderId: 'system',
+          senderName: 'HatingKapatid',
+          senderRole: 'system',
+          text: `Creator ${creator} retired "${portfolio.title}". It is now archived as read-only and all reminders are paused.`,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      saveDb(db);
+      return res.json({ portfolio, db });
+    }
+
+    if (portfolio.retired) {
+      return res.status(409).json({
+        error: 'This portfolio is retired and archived as read-only.',
+      });
+    }
+
+    if (typeof body.dailyRemindersEnabled === 'boolean') {
+      for (const bill of portfolio.bills) {
+        bill.dailyRemindersEnabled = body.dailyRemindersEnabled;
+      }
+    }
+
+    if (body.addMember && body.addMember.name?.trim()) {
+      const newMember: SiblingMember = {
+        id: `sib-${Date.now()}`,
+        name: body.addMember.name.trim(),
+        nickname: (body.addMember.nickname ?? body.addMember.name).trim(),
+        email: (body.addMember.email ?? '').trim(),
+        role: 'member',
+      };
+      portfolio.members.push(newMember);
+      for (const bill of portfolio.bills) {
+        if (bill.splitMode === 'custom') {
+          bill.customShares = bill.customShares ?? {};
+          bill.customShares[newMember.id] =
+            typeof body.addMember.customShareAmount === 'number'
+              ? Math.max(0, body.addMember.customShareAmount)
+              : 0;
+          bill.totalExpectedAmount = Object.values(bill.customShares).reduce(
+            (sum, v) => sum + v,
+            0
+          );
+        }
+      }
+    }
+
+    saveDb(db);
+    return res.json({ portfolio, db });
+  });
+
+  // Update individual bill settings (e.g., daily reminders toggle, instructions, dueDate)
+  app.patch('/api/bills/:billId', (req, res) => {
+    const db = loadDb();
+    const found = findBillInDb(db.portfolios, req.params.billId);
+    if (!found) {
+      return res.status(404).json({ error: 'Bill not found.' });
+    }
+    const { portfolio, bill } = found;
+    if (portfolio.retired) {
+      return res.status(409).json({
+        error: 'This portfolio is retired and archived as read-only.',
+      });
+    }
+    const body = req.body as {
+      actingSiblingId?: string;
+      dailyRemindersEnabled?: boolean;
+      paymentInstructions?: string;
+      dueDate?: string;
+    };
+
+    if (body.actingSiblingId && body.actingSiblingId !== portfolio.creatorId) {
+      return res.status(403).json({
+        error: 'Only the Portfolio Creator can update bill settings.',
+      });
+    }
+
+    if (typeof body.dailyRemindersEnabled === 'boolean') {
+      bill.dailyRemindersEnabled = body.dailyRemindersEnabled;
+    }
+    if (typeof body.paymentInstructions === 'string' && body.paymentInstructions.trim()) {
+      bill.paymentInstructions = body.paymentInstructions.trim();
+    }
+    if (typeof body.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate)) {
+      bill.dueDate = body.dueDate;
+    }
+
+    saveDb(db);
+    return res.json({ bill, portfolio, db });
+  });
+
+  // Post a message to portfolio chat & invoke Payment Verification & Reactive Help Agent
+  app.post('/api/portfolios/:id/messages', async (req, res) => {
+    try {
+      const db = loadDb();
+      const portfolio = db.portfolios.find((p) => p.id === req.params.id);
+      if (!portfolio) {
+        return res.status(404).json({ error: 'Portfolio not found.' });
+      }
+      if (portfolio.retired) {
+        return res.status(409).json({
+          error: 'This portfolio is retired and archived as read-only.',
+        });
+      }
+
+      const body = req.body as {
+        senderId?: string;
+        text?: string;
+        imageBase64?: string;
+      };
+
+      const text = (body.text ?? '').trim();
+      const imageBase64 = body.imageBase64?.trim();
+
+      if (!text && !imageBase64) {
+        return res
+          .status(400)
+          .json({ error: 'Message text or receipt image is required.' });
+      }
+
+      const sender =
+        portfolio.members.find((m) => m.id === body.senderId) ?? portfolio.members[0];
+
+      let imageUrl: string | undefined;
+      if (imageBase64) {
+        imageUrl = saveUploadedImage(imageBase64, 'proof');
+      }
+
+      const userMessage: ChatMessage = {
+        id: `msg-${Date.now()}`,
+        portfolioId: portfolio.id,
+        senderId: sender.id,
+        senderName: sender.nickname,
+        senderRole: sender.role,
+        text,
+        imageUrl,
+        createdAt: new Date().toISOString(),
+      };
+
+      db.messages.push(userMessage);
+
+      const workspaceAccessToken = getBearerToken(req);
+
+      const agentResult = await processPortfolioChatMessage({
+        db,
+        portfolio,
+        sender,
+        userMessage,
+        workspaceAccessToken,
+      });
+
+      if (agentResult.submission) {
+        db.submissions.unshift(agentResult.submission);
+      }
+      if (agentResult.agentReply) {
+        db.messages.push(agentResult.agentReply);
+      }
+
+      saveDb(db);
+
+      return res.status(201).json({
+        intent: agentResult.intent,
+        userMessage,
+        submission: agentResult.submission ?? null,
+        agentReply: agentResult.agentReply ?? null,
+        db,
+      });
+    } catch (err) {
+      console.error('Chat processing error:', err);
+      return res.status(502).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Payment Verification Agent failed to process message.',
+      });
+    }
+  });
+
+  // Creator approves, edits & approves (including bill assignment), or rejects a submission
+  app.post('/api/submissions/:id/review', (req, res) => {
+    const db = loadDb();
+    const submission = db.submissions.find((s) => s.id === req.params.id);
+    if (!submission) {
+      return res.status(404).json({ error: 'Submission not found.' });
+    }
+    const portfolio = db.portfolios.find((p) => p.id === submission.portfolioId);
+    if (!portfolio) {
+      return res.status(404).json({ error: 'Portfolio not found.' });
+    }
+    if (portfolio.retired) {
+      return res.status(409).json({
+        error: 'This portfolio is retired and archived as read-only.',
+      });
+    }
+
+    const body = req.body as {
+      actingSiblingId?: string;
+      action?: 'approve' | 'edit_approve' | 'reject';
+      approvedAmount?: number;
+      referenceNumber?: string;
+      billId?: string;
+      rejectionReason?: string;
+    };
+
+    const acting = portfolio.members.find((m) => m.id === body.actingSiblingId);
+    if (!acting || acting.id !== portfolio.creatorId) {
+      return res.status(403).json({
+        error: 'Only the Portfolio Creator can approve or reject submissions.',
+      });
+    }
+
+    if (body.action === 'reject') {
+      const reason = (body.rejectionReason ?? '').trim();
+      if (!reason) {
+        return res.status(400).json({
+          error: 'A rejection reason is required when rejecting a submission.',
+        });
+      }
+      submission.status = 'REJECTED';
+      submission.rejectionReason = reason;
+      submission.reviewedBy = acting.nickname;
+      submission.reviewedAt = new Date().toISOString();
+
+      db.messages.push({
+        id: `msg-${Date.now()}-reject`,
+        portfolioId: portfolio.id,
+        billId: submission.billId,
+        senderId: 'system',
+        senderName: acting.nickname,
+        senderRole: 'system',
+        submissionId: submission.id,
+        text: `Creator ${acting.nickname} rejected ${submission.siblingName}'s submission (${formatCurrency(
+          submission.extracted.amount ?? 0,
+          portfolio.currency
+        )}): ${reason}`,
+        createdAt: new Date().toISOString(),
+      });
+    } else if (body.action === 'approve' || body.action === 'edit_approve') {
+      const finalAmount =
+        body.action === 'edit_approve' && typeof body.approvedAmount === 'number'
+          ? body.approvedAmount
+          : submission.extracted.amount ?? 0;
+
+      if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
+        return res.status(400).json({
+          error: 'Approved amount must be greater than zero.',
+        });
+      }
+
+      if (body.action === 'edit_approve') {
+        if (typeof body.referenceNumber === 'string') {
+          submission.extracted.referenceNumber = body.referenceNumber.trim() || null;
+        }
+        if (typeof body.billId === 'string' && body.billId.trim()) {
+          const targetBill = portfolio.bills.find((b) => b.id === body.billId);
+          if (!targetBill) {
+            return res.status(400).json({
+              error: 'Selected bill does not belong to this portfolio.',
+            });
+          }
+          submission.billId = targetBill.id;
+          submission.billTitle = targetBill.title;
+          submission.extracted.matchedBillId = targetBill.id;
+        }
+      }
+
+      submission.status = 'APPROVED';
+      submission.approvedAmount = finalAmount;
+      submission.reviewedBy = acting.nickname;
+      submission.reviewedAt = new Date().toISOString();
+
+      const billLabel = submission.billTitle ? ` for ${submission.billTitle}` : '';
+      db.messages.push({
+        id: `msg-${Date.now()}-approve`,
+        portfolioId: portfolio.id,
+        billId: submission.billId,
+        senderId: 'system',
+        senderName: acting.nickname,
+        senderRole: 'system',
+        submissionId: submission.id,
+        text: `Creator ${acting.nickname} approved ${submission.siblingName}'s payment of ${formatCurrency(
+          finalAmount,
+          portfolio.currency
+        )}${billLabel}.`,
+        createdAt: new Date().toISOString(),
+      });
+    } else {
+      return res.status(400).json({ error: 'Invalid review action.' });
+    }
+
+    saveDb(db);
+    return res.json({ submission, db });
+  });
+
+  // Upload bill statement, receipt, or forwarded email text to portfolio knowledge base
+  app.post('/api/portfolios/:id/documents', (req, res) => {
+    const db = loadDb();
+    const portfolio = db.portfolios.find((p) => p.id === req.params.id);
+    if (!portfolio) {
+      return res.status(404).json({ error: 'Portfolio not found.' });
+    }
+    if (portfolio.retired) {
+      return res.status(409).json({
+        error: 'This portfolio is retired and archived as read-only.',
+      });
+    }
+
+    const body = req.body as {
+      title?: string;
+      docType?: KnowledgeDoc['docType'];
+      billId?: string;
+      content?: string;
+      fileName?: string;
+      uploadedBy?: string;
+    };
+
+    const title = (body.title ?? '').trim();
+    const content = (body.content ?? '').trim();
+    if (!title || !content) {
+      return res.status(400).json({
+        error: 'Document title and content are required.',
+      });
+    }
+
+    const validBillId =
+      body.billId && portfolio.bills.some((b) => b.id === body.billId)
+        ? body.billId
+        : undefined;
+
+    const doc: KnowledgeDoc = {
+      id: `doc-${Date.now()}`,
+      portfolioId: portfolio.id,
+      billId: validBillId,
+      title,
+      docType: body.docType ?? 'utility_bill',
+      content: content.slice(0, 12000),
+      fileName: body.fileName?.trim(),
+      uploadedBy: body.uploadedBy?.trim() || 'Ate Mara',
+      createdAt: new Date().toISOString(),
+    };
+
+    db.knowledgeDocs.unshift(doc);
+    saveDb(db);
+    return res.status(201).json({ doc, db });
+  });
+
+  // Manual Creator "Nudge Unpaid" button
+  app.post('/api/portfolios/:id/nudge', async (req, res) => {
+    const db = loadDb();
+    const portfolio = db.portfolios.find((p) => p.id === req.params.id);
+    if (!portfolio) {
+      return res.status(404).json({ error: 'Portfolio not found.' });
+    }
+    if (portfolio.retired) {
+      return res.status(409).json({
+        error: 'Reminders are paused because this portfolio is retired.',
+      });
+    }
+
+    const body = req.body as {
+      actingSiblingId?: string;
+      sendEmails?: boolean;
+    };
+
+    if (body.actingSiblingId && body.actingSiblingId !== portfolio.creatorId) {
+      return res.status(403).json({
+        error: 'Only the Portfolio Creator can nudge unpaid siblings.',
+      });
+    }
+
+    const token = getBearerToken(req);
+    const result = await runNudgeForPortfolio({
+      db,
+      portfolioId: portfolio.id,
+      source: 'manual',
+      workspaceAccessToken: token,
+      sendEmails: Boolean(body.sendEmails),
+    });
+
+    if (result.nudgesSent === 0) {
+      return res.status(400).json({
+        error:
+          'No eligible unpaid siblings right now (all balances are covered or within the 24-hour reminder cooldown).',
+      });
+    }
+
+    saveDb(db);
+    return res.json({ ...result, db });
+  });
+
+  // Trigger Daily 9:00 AM Reminder Cron manually or for verification
+  app.post('/api/cron/daily-reminders', async (req, res) => {
+    const token = getBearerToken(req);
+    const body = (req.body ?? {}) as { sendEmails?: boolean };
+    const summary = await runDailyReminderCron(token, Boolean(body.sendEmails));
+    const db = loadDb();
+    return res.json({ summary, db });
+  });
+
+  // Sync a specific bill's due date to Google Calendar
+  app.post('/api/bills/:billId/calendar-sync', async (req, res) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      return res.status(401).json({
+        error: 'Please sign in with Google first to sync due dates to Google Calendar.',
+      });
+    }
+
+    const db = loadDb();
+    const found = findBillInDb(db.portfolios, req.params.billId);
+    if (!found) {
+      return res.status(404).json({ error: 'Bill not found.' });
+    }
+
+    const result = await createGoogleCalendarDueEvent({
+      accessToken: token,
+      bill: found.bill,
+      portfolio: found.portfolio,
+    });
+
+    if (!result.ok) {
+      return res.status(502).json({ error: result.error });
+    }
+
+    found.bill.calendarSyncedAt = new Date().toISOString();
+    saveDb(db);
+    return res.json({
+      ok: true,
+      htmlLink: result.htmlLink,
+      bill: found.bill,
+      portfolio: found.portfolio,
+      db,
+    });
+  });
+
+  // Download universal .ics calendar file for a specific bill due date
+  app.get('/api/bills/:billId/calendar.ics', (req, res) => {
+    const db = loadDb();
+    const found = findBillInDb(db.portfolios, req.params.billId);
+    if (!found) {
+      return res.status(404).json({ error: 'Bill not found.' });
+    }
+    const ics = generateIcsEvent(found.bill, found.portfolio);
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${found.bill.id}-due-date.ics"`
+    );
+    return res.send(ics);
+  });
+
+  // Fetch recent payment/bill emails from connected Gmail to import into Knowledge Base
+  app.get('/api/gmail/recent-receipts', async (req, res) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      return res.status(401).json({
+        error: 'Connect Google Workspace (Gmail) first to scan recent payment receipts.',
+      });
+    }
+
+    try {
+      const q =
+        '(Meralco OR PLDT OR Maynilad OR Converge OR GCash OR Maya OR BPI OR receipt OR bill OR statement) newer_than:30d';
+      const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
+      listUrl.searchParams.set('q', q);
+      listUrl.searchParams.set('maxResults', '6');
+
+      const listRes = await fetch(listUrl.toString(), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!listRes.ok) {
+        return res
+          .status(listRes.status)
+          .json({ error: 'Unable to list Gmail messages.' });
+      }
+      const listData = (await listRes.json()) as {
+        messages?: Array<{ id: string }>;
+      };
+
+      const items = await Promise.all(
+        (listData.messages ?? []).slice(0, 6).map(async (m) => {
+          const msgUrl = new URL(
+            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(m.id)}`
+          );
+          msgUrl.searchParams.set('format', 'metadata');
+          msgUrl.searchParams.append('metadataHeaders', 'Subject');
+          msgUrl.searchParams.append('metadataHeaders', 'From');
+          msgUrl.searchParams.append('metadataHeaders', 'Date');
+
+          const msgRes = await fetch(msgUrl.toString(), {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!msgRes.ok) return null;
+          const detail = (await msgRes.json()) as {
+            id: string;
+            snippet?: string;
+            payload?: { headers?: Array<{ name: string; value: string }> };
+          };
+          const headers = detail.payload?.headers ?? [];
+          return {
+            id: detail.id,
+            subject:
+              headers.find((h) => h.name.toLowerCase() === 'subject')?.value ??
+              'Payment / Bill Email',
+            from:
+              headers.find((h) => h.name.toLowerCase() === 'from')?.value ?? '',
+            date:
+              headers.find((h) => h.name.toLowerCase() === 'date')?.value ?? '',
+            snippet: detail.snippet ?? '',
+          };
+        })
+      );
+
+      return res.json({ items: items.filter(Boolean) });
+    } catch (err) {
+      return res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to fetch Gmail receipts.',
+      });
+    }
+  });
+
+  // Mount Vite dev middleware or serve static build
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.resolve(distDir, 'index.html'));
+    });
+  }
+
+  startDailyReminderScheduler();
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`HatingKapatid server listening on http://localhost:${PORT}`);
+  });
+}
+
+void bootstrap();

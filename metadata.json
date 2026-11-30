@@ -1,0 +1,6 @@
+{
+  "name": "HatingKapatid",
+  "description": "Walang tampuhan sa bayarin — Shared household bill portfolios, sibling chat, autonomous payment verification, and fair reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
