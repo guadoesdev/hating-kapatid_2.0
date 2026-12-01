@@ -7,6 +7,7 @@ import {
   createBillInPortfolio,
   createPortfolio,
   fetchWorkspaceState,
+  generateNextPortfolioCycle,
   reviewSubmission,
   sendPortfolioMessage,
   syncBillToGoogleCalendar,
@@ -236,6 +237,21 @@ export default function App() {
     }
   };
 
+  const handleGenerateNextCycle = async (portfolioId: string) => {
+    if (!actingSibling) {
+      throw new Error('No active household member selected.');
+    }
+    const res = await generateNextPortfolioCycle(portfolioId, actingSibling.id);
+    setDb(res.db);
+    setActivePortfolioId(res.portfolio.id);
+    setActingSiblingId(res.portfolio.creatorId);
+    setActiveTab('portfolios');
+    return {
+      portfolio: res.portfolio,
+      autoRetiredPrevious: res.autoRetiredPrevious,
+    };
+  };
+
   const handleAddSibling = async (member: {
     name: string;
     nickname: string;
@@ -351,6 +367,7 @@ export default function App() {
                 onOpenNewBillModal={handleOpenNewBill}
                 onToggleBillReminders={handleToggleBillReminders}
                 onRetirePortfolio={handleRetirePortfolio}
+                onGenerateNextCycle={handleGenerateNextCycle}
                 onNavigateToChat={() => setActiveTab('chat')}
                 onNavigateToLedger={() => setActiveTab('ledger')}
               />

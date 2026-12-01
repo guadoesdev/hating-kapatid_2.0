@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   calculatePortfolioLedger,
   formatCurrency,
+  formatPortfolioFrequency,
   sortPortfoliosByNearingDeadline,
 } from '../../shared/ledger';
 import type {
@@ -142,9 +143,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       {formatCurrency(ledger.totalRemaining, portfolio.currency)} left
                     </span>
                   </div>
-                  <div className="mt-0.5 text-xs text-slate-500">
-                    {portfolio.billingCycle}
-                    {nextDue ? ` · Next due ${nextDue}` : ' · No bills yet'}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500">
+                    <span>{portfolio.billingCycle}</span>
+                    {portfolio.frequency && portfolio.frequency !== 'one-time' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatPortfolioFrequency(portfolio.frequency)}</span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span className="whitespace-nowrap">
+                      {nextDue ? `Next due ${nextDue}` : 'No bills yet'}
+                    </span>
                   </div>
                 </button>
               </li>

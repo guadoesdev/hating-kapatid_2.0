@@ -18,6 +18,7 @@ interface ConnectorsPanelProps {
     nudgesSent: number;
     emailsSent: number;
     skippedDueToCooldownOrPending: number;
+    cyclesGenerated: number;
   }>;
 }
 
@@ -93,8 +94,12 @@ export const ConnectorsPanel: React.FC<ConnectorsPanelProps> = ({
     setRunningCron(true);
     try {
       const summary = await onRunDailyCron();
+      const cycleText =
+        summary.cyclesGenerated > 0
+          ? `, ${summary.cyclesGenerated} recurring cycle(s) created`
+          : '';
       setStatusMessage(
-        `Daily reminder check completed: ${summary.portfoliosChecked} portfolio(s) due within 48h, ${summary.nudgesSent} reminder(s) sent, ${summary.skippedDueToCooldownOrPending} skipped (cooldown or pending cover).`
+        `Daily reminder check completed: ${summary.portfoliosChecked} portfolio(s) due within 48h, ${summary.nudgesSent} reminder(s) sent, ${summary.skippedDueToCooldownOrPending} skipped (cooldown or pending cover)${cycleText}.`
       );
     } catch (err) {
       setError(
@@ -304,7 +309,7 @@ export const ConnectorsPanel: React.FC<ConnectorsPanelProps> = ({
               Daily 9:00 AM Reminder Cron &amp; 24-Hour Cooldown Log
             </h2>
             <p className="mt-1 text-xs text-slate-600">
-              Automatically checks bills due within 48 hours (or overdue), skips siblings with covering pending approvals, and caps nudges at 1 per sibling per portfolio every 24 hours.
+              Automatically checks due recurring portfolio schedules, reminders for bills due within 48 hours (or overdue), skips siblings with covering pending approvals, and caps nudges at 1 per sibling per portfolio every 24 hours.
             </p>
           </div>
           <button

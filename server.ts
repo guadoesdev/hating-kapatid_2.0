@@ -5,7 +5,9 @@ import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
   formatCurrency,
+  formatPortfolioFrequency,
   generateIcsEvent,
+  getDefaultNextCycleDate,
 } from './shared/ledger';
 import type {
   Bill,
@@ -13,11 +15,14 @@ import type {
   ExpenseCategory,
   KnowledgeDoc,
   Portfolio,
+  PortfolioFrequency,
   SiblingMember,
   SplitMode,
 } from './shared/types';
 import { processPortfolioChatMessage } from './server/agent';
 import {
+  generateNextCycleInDb,
+  processDueRecurringPortfolios,
   runDailyReminderCron,
   runNudgeForPortfolio,
   startDailyReminderScheduler,
@@ -42,6 +47,13 @@ const VALID_CATEGORIES = new Set<ExpenseCategory>([
 ]);
 
 const VALID_SPLIT_MODES = new Set<SplitMode>(['fixed', 'custom', 'open']);
+
+const VALID_FREQUENCIES = new Set<PortfolioFrequency>([
+  'one-time',
+  'weekly',
+  'monthly',
+  'yearly',
+]);
 
 function findBillInDb(
   portfolios: Portfolio[],
@@ -73,9 +85,13 @@ async function bootstrap() {
     return res.sendFile(resolved);
   });
 
-  // Load entire workspace state
+  // Load entire workspace state (and auto-materialize any due recurring cycles)
   app.get('/api/state', (_req, res) => {
     const db = loadDb();
+    const { cyclesGenerated } = processDueRecurringPortfolios(db);
+    if (cyclesGenerated > 0) {
+      saveDb(db);
+    }
     res.json(db);
   });
 
@@ -86,12 +102,34 @@ async function bootstrap() {
         title?: string;
         billingCycle?: string;
         currency?: string;
+        frequency?: PortfolioFrequency;
+        nextCycleAt?: string;
         members?: SiblingMember[];
       };
 
       const title = (body.title ?? '').trim();
       if (!title) {
         return res.status(400).json({ error: 'Portfolio title is required.' });
+      }
+
+      const frequency: PortfolioFrequency = body.frequency ?? 'one-time';
+      if (!VALID_FREQUENCIES.has(frequency)) {
+        return res.status(400).json({ error: 'Invalid portfolio frequency.' });
+      }
+
+      let nextCycleAt: string | undefined;
+      if (frequency !== 'one-time') {
+        const rawNext = (body.nextCycleAt ?? '').trim();
+        if (rawNext) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(rawNext)) {
+            return res.status(400).json({
+              error: 'Valid Next Cycle Date (YYYY-MM-DD) is required for recurring portfolios.',
+            });
+          }
+          nextCycleAt = rawNext;
+        } else {
+          nextCycleAt = getDefaultNextCycleDate(frequency);
+        }
       }
 
       const members: SiblingMember[] =
@@ -120,6 +158,8 @@ async function bootstrap() {
         title,
         billingCycle: (body.billingCycle ?? '').trim() || 'Current Cycle',
         currency: (body.currency ?? 'PHP').trim().toUpperCase() || 'PHP',
+        frequency,
+        nextCycleAt,
         creatorId: creator.id,
         members,
         bills: [],
@@ -129,13 +169,20 @@ async function bootstrap() {
       const db = loadDb();
       db.portfolios.unshift(portfolio);
 
+      const frequencyNote =
+        frequency === 'one-time'
+          ? ''
+          : ` Recurring ${formatPortfolioFrequency(
+              frequency
+            ).toLowerCase()} — next independent cycle scheduled for ${nextCycleAt}.`;
+
       const welcomeMsg: ChatMessage = {
         id: `msg-${Date.now()}-init`,
         portfolioId: portfolio.id,
         senderId: 'system',
         senderName: 'HatingKapatid',
         senderRole: 'system',
-        text: `Portfolio created: ${portfolio.title} (${portfolio.billingCycle}). Add bills on the Portfolio page, then drop payment screenshots, confirmations, or balance questions here.`,
+        text: `Portfolio created: ${portfolio.title} (${portfolio.billingCycle}).${frequencyNote} Add bills on the Portfolio page, then drop payment screenshots, confirmations, or balance questions here.`,
         createdAt: new Date().toISOString(),
       };
       db.messages.push(welcomeMsg);
@@ -145,6 +192,60 @@ async function bootstrap() {
     } catch (err) {
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to create portfolio.',
+      });
+    }
+  });
+
+  // Manually generate the next independent cycle for a recurring Portfolio (Creator-only)
+  app.post('/api/portfolios/:id/next-cycle', (req, res) => {
+    try {
+      const db = loadDb();
+      const portfolio = db.portfolios.find((p) => p.id === req.params.id);
+      if (!portfolio) {
+        return res.status(404).json({ error: 'Portfolio not found.' });
+      }
+
+      const body = (req.body ?? {}) as { actingSiblingId?: string };
+      if (!body.actingSiblingId || body.actingSiblingId !== portfolio.creatorId) {
+        return res.status(403).json({
+          error: 'Only the Portfolio Creator can start the next cycle.',
+        });
+      }
+
+      if (portfolio.retired) {
+        return res.status(409).json({
+          error: 'Retired portfolios cannot spawn a new cycle.',
+        });
+      }
+
+      if (!portfolio.frequency || portfolio.frequency === 'one-time') {
+        return res.status(400).json({
+          error: 'Only recurring (Weekly, Monthly, or Yearly) portfolios can start a next cycle.',
+        });
+      }
+
+      if (portfolio.nextCycleGeneratedAt) {
+        return res.status(409).json({
+          error: 'Next cycle has already been generated for this portfolio.',
+        });
+      }
+
+      const { nextPortfolio, autoRetiredPrevious } = generateNextCycleInDb({
+        db,
+        portfolio,
+        source: 'manual',
+      });
+
+      saveDb(db);
+      return res.status(201).json({
+        portfolio: nextPortfolio,
+        previousPortfolio: portfolio,
+        autoRetiredPrevious,
+        db,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to generate next cycle.',
       });
     }
   });

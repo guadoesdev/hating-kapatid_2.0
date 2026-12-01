@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
 import {
+  advanceBillingCycleLabel,
+  advanceDateByFrequency,
+  buildNextCycleTitle,
   calculatePortfolioLedger,
   formatCurrency,
+  formatPortfolioFrequency,
   getDefaultNearingDeadlinePortfolio,
   getPortfolioEarliestDueDate,
   getPortfolioEarliestUpcomingDueDate,
+  shouldAutoRetirePreviousCycle,
   sortPortfoliosByNearingDeadline,
 } from '../../shared/ledger';
 import type {
@@ -26,6 +31,10 @@ interface PortfoliosPanelProps {
   onOpenNewBillModal: () => void;
   onToggleBillReminders: (billId: string, enabled: boolean) => Promise<void>;
   onRetirePortfolio: (portfolioId: string) => Promise<void>;
+  onGenerateNextCycle: (portfolioId: string) => Promise<{
+    portfolio: Portfolio;
+    autoRetiredPrevious: boolean;
+  }>;
   onNavigateToChat: () => void;
   onNavigateToLedger: () => void;
 }
@@ -49,16 +58,23 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
   onOpenNewBillModal,
   onToggleBillReminders,
   onRetirePortfolio,
+  onGenerateNextCycle,
   onNavigateToChat,
   onNavigateToLedger,
 }) => {
   const [retireDialogOpen, setRetireDialogOpen] = useState(false);
   const [retiring, setRetiring] = useState(false);
+  const [nextCycleDialogOpen, setNextCycleDialogOpen] = useState(false);
+  const [generatingCycle, setGeneratingCycle] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const isCreator = actingSibling.id === activePortfolio.creatorId;
   const isRetired = Boolean(activePortfolio.retired);
+  const isRecurring =
+    Boolean(activePortfolio.frequency) && activePortfolio.frequency !== 'one-time';
+  const canStartNextCycle =
+    !isRetired && isRecurring && !activePortfolio.nextCycleGeneratedAt;
 
   const activePortfolios = sortPortfoliosByNearingDeadline(
     portfolios.filter((p) => !p.retired)
@@ -75,6 +91,32 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
     submissions,
     actionLogs
   );
+
+  const willAutoRetirePrevious = shouldAutoRetirePreviousCycle(
+    activePortfolio,
+    submissions,
+    actionLogs
+  );
+
+  const nextCyclePreviewTitle = (() => {
+    if (!isRecurring || !activePortfolio.frequency) return '';
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const scheduleBase =
+      activePortfolio.nextCycleAt && activePortfolio.nextCycleAt >= todayStr
+        ? activePortfolio.nextCycleAt
+        : todayStr;
+    const nextLabel = advanceBillingCycleLabel(
+      activePortfolio.billingCycle,
+      activePortfolio.frequency,
+      scheduleBase
+    );
+    return buildNextCycleTitle(
+      activePortfolio.title,
+      activePortfolio.frequency,
+      activePortfolio.billingCycle,
+      nextLabel
+    );
+  })();
 
   const handleConfirmRetire = async () => {
     setActionError(null);
@@ -93,6 +135,28 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
       );
     } finally {
       setRetiring(false);
+    }
+  };
+
+  const handleConfirmNextCycle = async () => {
+    setActionError(null);
+    setActionNotice(null);
+    setGeneratingCycle(true);
+    try {
+      const previousTitle = activePortfolio.title;
+      const result = await onGenerateNextCycle(activePortfolio.id);
+      setNextCycleDialogOpen(false);
+      setActionNotice(
+        result.autoRetiredPrevious
+          ? `Created independent next cycle "${result.portfolio.title}". "${previousTitle}" had zero remaining balance and was automatically retired.`
+          : `Created independent next cycle "${result.portfolio.title}". "${previousTitle}" stays active because unpaid balances remain (or no bills are listed yet).`
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Unable to generate next cycle.'
+      );
+    } finally {
+      setGeneratingCycle(false);
     }
   };
 
@@ -157,9 +221,14 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
                     : earliest
                     ? `Due ${earliest}`
                     : 'No bills yet';
+                  const freqTag =
+                    port.frequency && port.frequency !== 'one-time'
+                      ? ` · ${formatPortfolioFrequency(port.frequency)}`
+                      : '';
                   return (
                     <option key={port.id} value={port.id}>
-                      {port.title} ({port.billingCycle} · {dueLabel}
+                      {port.title} ({port.billingCycle}
+                      {freqTag} · {dueLabel}
                       {isDefault && upcoming ? ' · Nearing Deadline' : ''})
                     </option>
                   );
@@ -170,7 +239,11 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
               <optgroup label="Retired (Read-Only)">
                 {retiredPortfolios.map((port) => (
                   <option key={port.id} value={port.id}>
-                    {port.title} ({port.billingCycle} · Retired)
+                    {port.title} ({port.billingCycle}
+                    {port.frequency && port.frequency !== 'one-time'
+                      ? ` · ${formatPortfolioFrequency(port.frequency)}`
+                      : ''}{' '}
+                    · Retired)
                   </option>
                 ))}
               </optgroup>
@@ -209,8 +282,8 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
         aria-label={`Portfolio page for ${activePortfolio.title}`}
         data-testid={`active-portfolio-${activePortfolio.id}`}
       >
-        <div className="flex flex-col gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-start lg:justify-between">
-          <div>
+        <div className="flex flex-col gap-4 border-b border-slate-200 pb-5 xl:flex-row xl:items-start xl:justify-between">
+          <div className="min-w-0 flex-1">
             <p className="text-xs leading-relaxed text-slate-600">
               {isRetired ? (
                 <span className="font-semibold text-slate-700">
@@ -231,6 +304,19 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
                 </span>
               )}
               {` · ${activePortfolio.billingCycle} · ${activePortfolio.currency}`}
+              {isRecurring &&
+                ` · ${formatPortfolioFrequency(activePortfolio.frequency)}`}
+              {isRecurring &&
+                activePortfolio.nextCycleAt &&
+                !activePortfolio.nextCycleGeneratedAt &&
+                !isRetired && (
+                  <span className="font-mono tabular-nums whitespace-nowrap">
+                    {` · Next cycle ${activePortfolio.nextCycleAt}`}
+                  </span>
+                )}
+              {isRecurring && activePortfolio.nextCycleGeneratedAt && (
+                <span className="whitespace-nowrap"> · Next cycle created</span>
+              )}
             </p>
 
             <h2 className="mt-1 font-display text-xl font-bold text-slate-900">
@@ -261,6 +347,24 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
             >
               Open Ledger
             </button>
+            {canStartNextCycle && (
+              <button
+                type="button"
+                disabled={!isCreator}
+                onClick={() => {
+                  setActionError(null);
+                  setNextCycleDialogOpen(true);
+                }}
+                title={
+                  isCreator
+                    ? 'Create the next independent cycle portfolio with these grouped bills'
+                    : 'Only the Portfolio Creator can start the next cycle'
+                }
+                className="rounded-lg border border-teal-700/30 bg-teal-50/70 px-3.5 py-2 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100/70 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-400 whitespace-nowrap shrink-0"
+              >
+                Start Next Cycle
+              </button>
+            )}
             {!isRetired && (
               <>
                 <button
@@ -501,6 +605,44 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
         onCancel={() => {
           setActionError(null);
           setRetireDialogOpen(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={nextCycleDialogOpen}
+        title={`Start Next Cycle for "${activePortfolio.title}"?`}
+        description="Creates a brand-new independent portfolio copying the sibling roster and all grouped bills with shifted due dates and fresh chat and payment tracking."
+        details={[
+          `New portfolio: ${nextCyclePreviewTitle || 'Next Cycle'} (${formatPortfolioFrequency(
+            activePortfolio.frequency
+          )})`,
+          `Bills copied: ${activePortfolio.bills.length}${
+            activePortfolio.bills.length > 0 && activePortfolio.frequency
+              ? ` (first shifted due ${advanceDateByFrequency(
+                  activePortfolio.bills[0].dueDate,
+                  activePortfolio.frequency
+                )})`
+              : ''
+          }`,
+          willAutoRetirePrevious
+            ? `Previous cycle disposition: Remaining balance is ${formatCurrency(
+                0,
+                activePortfolio.currency
+              )} — "${activePortfolio.title}" will be automatically retired as read-only.`
+            : activePortfolio.bills.length === 0
+            ? `Previous cycle disposition: No bills listed yet — "${activePortfolio.title}" will remain active.`
+            : `Previous cycle disposition: Remaining balance is ${formatCurrency(
+                activeLedger.totalRemaining,
+                activePortfolio.currency
+              )} — "${activePortfolio.title}" will remain active alongside the new cycle.`,
+        ]}
+        confirmLabel="Create Next Cycle"
+        error={actionError}
+        busy={generatingCycle}
+        onConfirm={() => void handleConfirmNextCycle()}
+        onCancel={() => {
+          setActionError(null);
+          setNextCycleDialogOpen(false);
         }}
       />
     </div>

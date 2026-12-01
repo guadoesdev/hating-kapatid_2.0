@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import type { SiblingMember } from '../../shared/types';
+import { getDefaultNextCycleDate } from '../../shared/ledger';
+import type { PortfolioFrequency, SiblingMember } from '../../shared/types';
 
 interface CreatePortfolioModalProps {
   open: boolean;
@@ -8,6 +9,8 @@ interface CreatePortfolioModalProps {
     title: string;
     billingCycle: string;
     currency: string;
+    frequency: PortfolioFrequency;
+    nextCycleAt?: string;
     members: SiblingMember[];
   }) => Promise<void>;
 }
@@ -44,11 +47,22 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
   const [title, setTitle] = useState('');
   const [billingCycle, setBillingCycle] = useState('Dec 2026');
   const [currency, setCurrency] = useState('PHP');
+  const [frequency, setFrequency] = useState<PortfolioFrequency>('one-time');
+  const [nextCycleAt, setNextCycleAt] = useState('');
   const [members, setMembers] = useState<SiblingMember[]>(DEFAULT_MEMBERS);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const handleFrequencyChange = (nextFreq: PortfolioFrequency) => {
+    setFrequency(nextFreq);
+    if (nextFreq === 'one-time') {
+      setNextCycleAt('');
+    } else {
+      setNextCycleAt(getDefaultNextCycleDate(nextFreq));
+    }
+  };
 
   const handleMemberChange = (
     idx: number,
@@ -67,6 +81,10 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
       setError('Portfolio title is required.');
       return;
     }
+    if (frequency !== 'one-time' && !/^\d{4}-\d{2}-\d{2}$/.test(nextCycleAt)) {
+      setError('Please pick a valid Next Cycle Date.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -74,9 +92,13 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
         title: title.trim(),
         billingCycle: billingCycle.trim() || 'Current Cycle',
         currency: currency.trim().toUpperCase() || 'PHP',
+        frequency,
+        nextCycleAt: frequency !== 'one-time' ? nextCycleAt : undefined,
         members,
       });
       setTitle('');
+      setFrequency('one-time');
+      setNextCycleAt('');
       onClose();
     } catch (err) {
       setError(
@@ -179,6 +201,55 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
               />
             </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="portfolio-frequency-select"
+                className="block text-xs font-medium text-slate-700"
+              >
+                Frequency
+              </label>
+              <select
+                id="portfolio-frequency-select"
+                value={frequency}
+                onChange={(e) =>
+                  handleFrequencyChange(e.target.value as PortfolioFrequency)
+                }
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+              >
+                <option value="one-time">One-time</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+              </select>
+            </div>
+
+            {frequency !== 'one-time' && (
+              <div>
+                <label
+                  htmlFor="portfolio-next-cycle-input"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Next Cycle Date
+                </label>
+                <input
+                  id="portfolio-next-cycle-input"
+                  type="date"
+                  required
+                  value={nextCycleAt}
+                  onChange={(e) => setNextCycleAt(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm tabular-nums"
+                />
+              </div>
+            )}
+          </div>
+
+          {frequency !== 'one-time' && (
+            <p className="text-xs text-slate-500">
+              On {nextCycleAt || 'the scheduled date'} (or when you click Start Next Cycle), a new independent portfolio is created with the same listed bills. Prior cycles stay active only while unpaid balances remain.
+            </p>
+          )}
 
           {/* Sibling Roster */}
           <div className="border-t border-slate-200 pt-4">

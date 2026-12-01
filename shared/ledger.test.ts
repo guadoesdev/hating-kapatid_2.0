@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  advanceDateByFrequency,
   calculatePortfolioLedger,
+  createNextCyclePortfolio,
   filterSubmissionsByTab,
   findDuplicateReferenceSubmission,
   generateIcsEvent,
@@ -9,6 +11,8 @@ import {
   getDefaultNearingDeadlinePortfolio,
   isBillDueForDailyReminder,
   isPortfolioDueForDailyReminder,
+  isPortfolioDueForNextCycle,
+  shouldAutoRetirePreviousCycle,
   sortPortfoliosByNearingDeadline,
   TWENTY_FOUR_HOURS_MS,
   validateExtractedSubmission,
@@ -457,4 +461,155 @@ test('getDefaultNearingDeadlinePortfolio picks active portfolio with earliest up
   // If all portfolios are retired, default returns null
   assert.equal(getDefaultNearingDeadlinePortfolio([portRetired], nowMs), null);
 });
+
+test('advanceDateByFrequency handles weekly, monthly month-end clamping, and yearly shifts', () => {
+  assert.equal(advanceDateByFrequency('2026-12-01', 'weekly'), '2026-12-08');
+  assert.equal(advanceDateByFrequency('2026-01-31', 'monthly'), '2026-02-28');
+  assert.equal(advanceDateByFrequency('2024-01-31', 'monthly'), '2024-02-29');
+  assert.equal(advanceDateByFrequency('2026-12-15', 'monthly'), '2027-01-15');
+  assert.equal(advanceDateByFrequency('2024-02-29', 'yearly'), '2025-02-28');
+  assert.equal(advanceDateByFrequency('2026-12-01', 'yearly'), '2027-12-01');
+});
+
+test('createNextCyclePortfolio clones independent bills and keeps previous active when unpaid balances remain', () => {
+  const nowMs = Date.parse('2026-12-01T09:00:00.000Z');
+  const recurring: Portfolio = {
+    ...basePortfolio,
+    frequency: 'monthly',
+    nextCycleAt: '2026-12-01',
+    bills: basePortfolio.bills.map((b) => ({
+      ...b,
+      calendarSyncedAt: '2026-11-20T00:00:00.000Z',
+    })),
+  };
+
+  assert.equal(isPortfolioDueForNextCycle(recurring, nowMs), true);
+  assert.equal(
+    isPortfolioDueForNextCycle({ ...recurring, nextCycleGeneratedAt: '2026-12-01T09:00:00.000Z' }, nowMs),
+    false
+  );
+  assert.equal(
+    isPortfolioDueForNextCycle({ ...recurring, frequency: 'one-time' }, nowMs),
+    false
+  );
+
+  // Only Ate Mara paid her Meralco share; unpaid balance remains -> previous stays active
+  const partialSub: Submission = {
+    id: 'sub-partial',
+    portfolioId: recurring.id,
+    billId: 'bill-meralco',
+    siblingId: 'sib-mara',
+    siblingName: 'Ate Mara',
+    messageId: 'msg-1',
+    status: 'APPROVED',
+    proofText: 'Paid 1500',
+    approvedAmount: 1500,
+    extracted: {
+      amount: 1500,
+      currency: 'PHP',
+      payerName: 'Mara Santos',
+      paidAt: '2026-11-28',
+      referenceNumber: 'GC-PARTIAL',
+      paymentChannel: 'GCash',
+      confidenceScore: 0.99,
+      clarityNotes: 'Clear',
+    },
+    emailCheck: {
+      emailConnected: false,
+      checked: false,
+      matched: false,
+      checkedAt: '2026-11-28T10:00:00.000Z',
+      summaryNote: 'Not connected',
+    },
+    flagReasons: [],
+    createdAt: '2026-11-28T10:00:00.000Z',
+  };
+
+  const { nextPortfolio, autoRetirePrevious } = createNextCyclePortfolio({
+    portfolio: recurring,
+    submissions: [partialSub],
+    actionLogs: [],
+    nowMs,
+    idSuffix: 'test1',
+  });
+
+  assert.equal(autoRetirePrevious, false);
+  assert.notEqual(nextPortfolio.id, recurring.id);
+  assert.equal(nextPortfolio.parentPortfolioId, recurring.id);
+  assert.equal(nextPortfolio.title, 'December 2026 Household Bills');
+  assert.equal(nextPortfolio.billingCycle, 'December 2026');
+  assert.equal(nextPortfolio.frequency, 'monthly');
+  assert.equal(nextPortfolio.nextCycleAt, '2027-01-01');
+  assert.equal(nextPortfolio.bills.length, recurring.bills.length);
+  assert.notEqual(nextPortfolio.bills[0].id, recurring.bills[0].id);
+  assert.equal(nextPortfolio.bills[0].portfolioId, nextPortfolio.id);
+  assert.equal(nextPortfolio.bills[0].dueDate, '2027-01-01');
+  assert.equal(nextPortfolio.bills[1].dueDate, '2027-01-05');
+  assert.equal(nextPortfolio.bills[0].calendarSyncedAt, undefined);
+
+  // New portfolio starts with zero payments approved
+  const nextLedger = calculatePortfolioLedger(nextPortfolio, [partialSub], [], nowMs);
+  assert.equal(nextLedger.totalApproved, 0);
+  assert.equal(nextLedger.totalRemaining, 7200);
+
+  // Mutating the cloned portfolio bills does not affect the original portfolio
+  nextPortfolio.bills[0].totalExpectedAmount = 9999;
+  assert.equal(recurring.bills[0].totalExpectedAmount, 4500);
+});
+
+test('shouldAutoRetirePreviousCycle retires settled portfolios but keeps 0-bill portfolios active', () => {
+  const emptyRecurring: Portfolio = {
+    ...basePortfolio,
+    frequency: 'weekly',
+    nextCycleAt: '2026-12-08',
+    bills: [],
+  };
+  assert.equal(shouldAutoRetirePreviousCycle(emptyRecurring, [], []), false);
+
+  const singleBillPortfolio: Portfolio = {
+    ...basePortfolio,
+    frequency: 'monthly',
+    nextCycleAt: '2026-12-01',
+    bills: [basePortfolio.bills[0]], // 4500 expected
+  };
+  const fullPaidSub: Submission = {
+    id: 'sub-full',
+    portfolioId: singleBillPortfolio.id,
+    billId: 'bill-meralco',
+    siblingId: 'sib-mara',
+    siblingName: 'Ate Mara',
+    messageId: 'msg-full',
+    status: 'APPROVED',
+    proofText: 'Paid full 4500',
+    approvedAmount: 4500,
+    extracted: {
+      amount: 4500,
+      currency: 'PHP',
+      payerName: 'Mara Santos',
+      paidAt: '2026-11-30',
+      referenceNumber: 'GC-FULL',
+      paymentChannel: 'GCash',
+      confidenceScore: 0.99,
+      clarityNotes: 'Clear',
+    },
+    emailCheck: {
+      emailConnected: false,
+      checked: false,
+      matched: false,
+      checkedAt: '2026-11-30T10:00:00.000Z',
+      summaryNote: 'Not connected',
+    },
+    flagReasons: [],
+    createdAt: '2026-11-30T10:00:00.000Z',
+  };
+
+  assert.equal(shouldAutoRetirePreviousCycle(singleBillPortfolio, [fullPaidSub], []), true);
+  const { autoRetirePrevious } = createNextCyclePortfolio({
+    portfolio: singleBillPortfolio,
+    submissions: [fullPaidSub],
+    actionLogs: [],
+  });
+  assert.equal(autoRetirePrevious, true);
+});
+
 

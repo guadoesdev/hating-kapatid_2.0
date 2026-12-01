@@ -6,6 +6,7 @@ import type {
   KnowledgeDoc,
   MessageIntent,
   Portfolio,
+  PortfolioFrequency,
   SiblingMember,
   SplitMode,
   Submission,
@@ -41,6 +42,8 @@ export async function createPortfolio(payload: {
   title: string;
   billingCycle: string;
   currency: string;
+  frequency?: PortfolioFrequency;
+  nextCycleAt?: string;
   members: SiblingMember[];
 }): Promise<{ portfolio: Portfolio; db: AppDatabase }> {
   const res = await fetch('/api/portfolios', {
@@ -49,6 +52,26 @@ export async function createPortfolio(payload: {
     body: JSON.stringify(payload),
   });
   return parseJsonOrThrow<{ portfolio: Portfolio; db: AppDatabase }>(res);
+}
+
+export async function generateNextPortfolioCycle(
+  portfolioId: string,
+  actingSiblingId: string
+): Promise<{
+  portfolio: Portfolio;
+  previousPortfolio: Portfolio;
+  autoRetiredPrevious: boolean;
+  db: AppDatabase;
+}> {
+  const res = await fetch(
+    `/api/portfolios/${encodeURIComponent(portfolioId)}/next-cycle`,
+    {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({ actingSiblingId }),
+    }
+  );
+  return parseJsonOrThrow(res);
 }
 
 export async function createBillInPortfolio(
@@ -205,6 +228,7 @@ export async function triggerDailyCron(sendEmails = false): Promise<{
     nudgesSent: number;
     emailsSent: number;
     skippedDueToCooldownOrPending: number;
+    cyclesGenerated: number;
   };
   db: AppDatabase;
 }> {

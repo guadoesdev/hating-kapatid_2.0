@@ -1,10 +1,17 @@
 import {
   calculatePortfolioLedger,
+  createNextCyclePortfolio,
   formatCurrency,
   isBillDueForDailyReminder,
   isPortfolioDueForDailyReminder,
+  isPortfolioDueForNextCycle,
 } from '../shared/ledger';
-import type { AgentActionLog, AppDatabase, ChatMessage } from '../shared/types';
+import type {
+  AgentActionLog,
+  AppDatabase,
+  ChatMessage,
+  Portfolio,
+} from '../shared/types';
 import { sendGmailNudgeEmail } from './gmailTool';
 import { loadDb, saveDb } from './store';
 
@@ -13,7 +20,97 @@ export interface NudgeExecutionSummary {
   nudgesSent: number;
   emailsSent: number;
   skippedDueToCooldownOrPending: number;
+  cyclesGenerated: number;
   logs: AgentActionLog[];
+}
+
+export function generateNextCycleInDb(params: {
+  db: AppDatabase;
+  portfolio: Portfolio;
+  source: 'manual' | 'scheduled';
+  nowMs?: number;
+}): {
+  nextPortfolio: Portfolio;
+  autoRetiredPrevious: boolean;
+} {
+  const { db, portfolio, source, nowMs = Date.now() } = params;
+  const nowIso = new Date(nowMs).toISOString();
+  const suffix = `${db.portfolios.length}${Math.random().toString(36).slice(2, 5)}`;
+
+  const { nextPortfolio, autoRetirePrevious, welcomeMessage } =
+    createNextCyclePortfolio({
+      portfolio,
+      submissions: db.submissions,
+      actionLogs: db.actionLogs,
+      nowMs,
+      idSuffix: suffix,
+    });
+
+  portfolio.nextCycleGeneratedAt = nowIso;
+
+  const sourceLabel =
+    source === 'scheduled' ? 'scheduled frequency rollout' : 'manual Creator trigger';
+
+  if (autoRetirePrevious) {
+    portfolio.retired = true;
+    portfolio.retiredAt = nowIso;
+    for (const bill of portfolio.bills) {
+      bill.dailyRemindersEnabled = false;
+    }
+    db.messages.push({
+      id: `msg-${nowMs}-autoreti-${suffix}`,
+      portfolioId: portfolio.id,
+      senderId: 'system',
+      senderName: 'HatingKapatid',
+      senderRole: 'system',
+      text: `Next cycle "${nextPortfolio.title}" was created (${sourceLabel}). Because all bills in this portfolio are settled, "${portfolio.title}" was automatically retired as read-only.`,
+      createdAt: nowIso,
+    });
+  } else {
+    db.messages.push({
+      id: `msg-${nowMs}-keepact-${suffix}`,
+      portfolioId: portfolio.id,
+      senderId: 'system',
+      senderName: 'HatingKapatid',
+      senderRole: 'system',
+      text: `Next cycle "${nextPortfolio.title}" was created (${sourceLabel}). "${portfolio.title}" stays active because unpaid balances remain (or no bills are listed yet).`,
+      createdAt: nowIso,
+    });
+  }
+
+  db.portfolios.unshift(nextPortfolio);
+  db.messages.push(welcomeMessage);
+
+  return {
+    nextPortfolio,
+    autoRetiredPrevious: autoRetirePrevious,
+  };
+}
+
+export function processDueRecurringPortfolios(
+  db: AppDatabase,
+  nowMs: number = Date.now()
+): { cyclesGenerated: number; createdPortfolioIds: string[] } {
+  const duePortfolios = db.portfolios.filter((p) =>
+    isPortfolioDueForNextCycle(p, nowMs)
+  );
+  const createdPortfolioIds: string[] = [];
+
+  for (let i = 0; i < duePortfolios.length; i += 1) {
+    const portfolio = duePortfolios[i];
+    const { nextPortfolio } = generateNextCycleInDb({
+      db,
+      portfolio,
+      source: 'scheduled',
+      nowMs: nowMs + i,
+    });
+    createdPortfolioIds.push(nextPortfolio.id);
+  }
+
+  return {
+    cyclesGenerated: createdPortfolioIds.length,
+    createdPortfolioIds,
+  };
 }
 
 export async function runNudgeForPortfolio(params: {
@@ -129,6 +226,8 @@ export async function runDailyReminderCron(
 ): Promise<NudgeExecutionSummary> {
   const db = loadDb();
   const nowMs = Date.now();
+  const { cyclesGenerated } = processDueRecurringPortfolios(db, nowMs);
+
   let portfoliosChecked = 0;
   let nudgesSent = 0;
   let emailsSent = 0;
@@ -168,16 +267,33 @@ export async function runDailyReminderCron(
     nudgesSent,
     emailsSent,
     skippedDueToCooldownOrPending,
+    cyclesGenerated,
     logs: allLogs,
   };
 }
 
 export function startDailyReminderScheduler(): NodeJS.Timeout {
-  // Check once per hour if local hour is 9 AM and hasn't run today
+  // Run immediate catch-up for any recurring portfolios whose scheduled cycle date arrived
+  try {
+    const startupDb = loadDb();
+    const { cyclesGenerated } = processDueRecurringPortfolios(startupDb);
+    if (cyclesGenerated > 0) {
+      saveDb(startupDb);
+    }
+  } catch (err) {
+    console.error('Startup recurring cycle check error:', err);
+  }
+
+  // Check once per hour for due recurring cycles, and at local 9 AM for daily reminders
   return setInterval(() => {
     const now = new Date();
-    if (now.getHours() !== 9) return;
     const db = loadDb();
+    const { cyclesGenerated } = processDueRecurringPortfolios(db, now.getTime());
+    if (cyclesGenerated > 0) {
+      saveDb(db);
+    }
+
+    if (now.getHours() !== 9) return;
     const todayPrefix = now.toISOString().slice(0, 10);
     if (db.lastCronRunAt && db.lastCronRunAt.startsWith(todayPrefix)) {
       return;
@@ -187,3 +303,4 @@ export function startDailyReminderScheduler(): NodeJS.Timeout {
     });
   }, 60 * 60 * 1000);
 }
+

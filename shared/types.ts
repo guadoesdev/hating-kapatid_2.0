@@ -8,6 +8,8 @@ export type ExpenseCategory =
 
 export type SplitMode = 'fixed' | 'custom' | 'open';
 
+export type PortfolioFrequency = 'one-time' | 'weekly' | 'monthly' | 'yearly';
+
 export type SubmissionStatus =
   | 'PENDING_APPROVAL'
   | 'FLAGGED'
@@ -44,6 +46,10 @@ export interface Portfolio {
   title: string;
   billingCycle: string;
   currency: string;
+  frequency?: PortfolioFrequency;
+  nextCycleAt?: string; // YYYY-MM-DD
+  nextCycleGeneratedAt?: string;
+  parentPortfolioId?: string;
   creatorId: string;
   members: SiblingMember[];
   bills: Bill[];

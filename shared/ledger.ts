@@ -2,9 +2,11 @@ import type {
   AgentActionLog,
   Bill,
   BillSummary,
+  ChatMessage,
   EmailCrossCheckResult,
   ExtractedProof,
   Portfolio,
+  PortfolioFrequency,
   PortfolioLedgerSummary,
   SiblingBalanceSummary,
   SiblingMember,
@@ -507,4 +509,360 @@ export function getDefaultNearingDeadlinePortfolio(
   if (active.length === 0) return null;
   return sortPortfoliosByNearingDeadline(active, nowMs)[0] ?? null;
 }
+
+export const PORTFOLIO_FREQUENCY_LABELS: Record<PortfolioFrequency, string> = {
+  'one-time': 'One-time',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+  yearly: 'Yearly',
+};
+
+export function formatPortfolioFrequency(frequency?: PortfolioFrequency): string {
+  return PORTFOLIO_FREQUENCY_LABELS[frequency ?? 'one-time'] ?? 'One-time';
+}
+
+function formatUtcDate(date: Date): string {
+  const yyyy = date.getUTCFullYear();
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function daysInUtcMonth(year: number, monthZeroBased: number): number {
+  return new Date(Date.UTC(year, monthZeroBased + 1, 0)).getUTCDate();
+}
+
+export function advanceDateByFrequency(
+  dateStr: string,
+  frequency: PortfolioFrequency,
+  fallbackNowMs: number = Date.now()
+): string {
+  const trimmed = (dateStr || '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  let year: number;
+  let month: number; // 0-based
+  let day: number;
+
+  if (match) {
+    year = Number(match[1]);
+    month = Number(match[2]) - 1;
+    day = Number(match[3]);
+  } else {
+    const fallback = new Date(fallbackNowMs);
+    year = fallback.getUTCFullYear();
+    month = fallback.getUTCMonth();
+    day = fallback.getUTCDate();
+  }
+
+  if (frequency === 'one-time') {
+    return formatUtcDate(new Date(Date.UTC(year, month, day)));
+  }
+
+  if (frequency === 'weekly') {
+    const next = new Date(Date.UTC(year, month, day + 7));
+    return formatUtcDate(next);
+  }
+
+  if (frequency === 'monthly') {
+    const targetMonthTotal = year * 12 + month + 1;
+    const targetYear = Math.floor(targetMonthTotal / 12);
+    const targetMonth = targetMonthTotal % 12;
+    const clampedDay = Math.min(day, daysInUtcMonth(targetYear, targetMonth));
+    return formatUtcDate(new Date(Date.UTC(targetYear, targetMonth, clampedDay)));
+  }
+
+  // yearly
+  const targetYear = year + 1;
+  const clampedDay = Math.min(day, daysInUtcMonth(targetYear, month));
+  return formatUtcDate(new Date(Date.UTC(targetYear, month, clampedDay)));
+}
+
+export function getDefaultNextCycleDate(
+  frequency: PortfolioFrequency,
+  nowMs: number = Date.now()
+): string {
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+  return advanceDateByFrequency(todayStr, frequency, nowMs);
+}
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const FULL_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+const MONTH_NAME_REGEX =
+  /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{4})\b/i;
+
+function findMonthIndex(monthToken: string): { index: number; isFull: boolean } {
+  const lower = monthToken.toLowerCase();
+  const fullIdx = FULL_MONTHS.findIndex((m) => m.toLowerCase() === lower);
+  if (fullIdx >= 0) return { index: fullIdx, isFull: true };
+  if (lower === 'sept') return { index: 8, isFull: false };
+  const shortIdx = SHORT_MONTHS.findIndex((m) => m.toLowerCase() === lower);
+  return { index: shortIdx, isFull: false };
+}
+
+export function advanceMonthYearText(text: string): string | null {
+  const match = MONTH_NAME_REGEX.exec(text);
+  if (!match) return null;
+  const { index, isFull } = findMonthIndex(match[1]);
+  if (index < 0) return null;
+  const year = Number(match[2]);
+  const nextTotal = year * 12 + index + 1;
+  const nextYear = Math.floor(nextTotal / 12);
+  const nextMonthIdx = nextTotal % 12;
+  const nextMonthName = isFull
+    ? FULL_MONTHS[nextMonthIdx]
+    : SHORT_MONTHS[nextMonthIdx];
+  return (
+    text.slice(0, match.index) +
+    `${nextMonthName} ${nextYear}` +
+    text.slice(match.index + match[0].length)
+  );
+}
+
+export function advanceBillingCycleLabel(
+  label: string,
+  frequency: PortfolioFrequency,
+  targetDateStr?: string
+): string {
+  const trimmed = (label || '').trim();
+
+  if (frequency === 'monthly') {
+    const advancedMonth = advanceMonthYearText(trimmed);
+    if (advancedMonth) return advancedMonth;
+  }
+
+  if (frequency === 'yearly') {
+    const yearMatch = /\b(20\d{2})\b/.exec(trimmed);
+    if (yearMatch) {
+      const nextYear = String(Number(yearMatch[1]) + 1);
+      return trimmed.replace(yearMatch[1], nextYear);
+    }
+  }
+
+  if (frequency === 'weekly' && targetDateStr) {
+    if (/^Week of \d{4}-\d{2}-\d{2}$/i.test(trimmed)) {
+      return `Week of ${targetDateStr}`;
+    }
+    return `Week of ${targetDateStr}`;
+  }
+
+  const cycleMatch = /^(.*)\bCycle\s*#?(\d+)\s*$/i.exec(trimmed);
+  if (cycleMatch) {
+    const prefix = cycleMatch[1].trim();
+    const nextNum = Number(cycleMatch[2]) + 1;
+    return prefix ? `${prefix} Cycle ${nextNum}` : `Cycle ${nextNum}`;
+  }
+
+  return trimmed ? `${trimmed} Cycle 2` : 'Cycle 2';
+}
+
+export function buildNextCycleTitle(
+  currentTitle: string,
+  frequency: PortfolioFrequency,
+  previousCycleLabel: string,
+  nextCycleLabel: string
+): string {
+  const trimmed = currentTitle.trim();
+
+  if (frequency === 'monthly') {
+    const advancedMonth = advanceMonthYearText(trimmed);
+    if (advancedMonth) return advancedMonth;
+  }
+
+  if (frequency === 'yearly') {
+    const yearMatch = /\b(20\d{2})\b/.exec(trimmed);
+    if (yearMatch) {
+      return trimmed.replace(yearMatch[1], String(Number(yearMatch[1]) + 1));
+    }
+  }
+
+  const cycleParenMatch = /^(.*?)\s*\(Cycle\s*(\d+)\)\s*$/i.exec(trimmed);
+  if (cycleParenMatch) {
+    const base = cycleParenMatch[1].trim();
+    const nextNum = Number(cycleParenMatch[2]) + 1;
+    return `${base} (Cycle ${nextNum})`;
+  }
+
+  const prevEscaped = previousCycleLabel.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (prevEscaped) {
+    const trailingLabelRegex = new RegExp(`\\s*\\(${prevEscaped}\\)\\s*$`, 'i');
+    if (trailingLabelRegex.test(trimmed)) {
+      return trimmed.replace(trailingLabelRegex, ` (${nextCycleLabel})`);
+    }
+  }
+
+  if (frequency === 'weekly') {
+    return `${trimmed} (${nextCycleLabel})`;
+  }
+
+  return `${trimmed} (Cycle 2)`;
+}
+
+export function isPortfolioDueForNextCycle(
+  portfolio: Portfolio,
+  nowMs: number = Date.now()
+): boolean {
+  if (portfolio.retired) return false;
+  if (!portfolio.frequency || portfolio.frequency === 'one-time') return false;
+  if (portfolio.nextCycleGeneratedAt) return false;
+  if (!portfolio.nextCycleAt || !/^\d{4}-\d{2}-\d{2}$/.test(portfolio.nextCycleAt)) {
+    return false;
+  }
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+  return portfolio.nextCycleAt <= todayStr;
+}
+
+export function shouldAutoRetirePreviousCycle(
+  portfolio: Portfolio,
+  submissions: Submission[],
+  actionLogs: AgentActionLog[],
+  nowMs: number = Date.now()
+): boolean {
+  if (portfolio.retired) return false;
+  if (portfolio.bills.length === 0) return false;
+  const ledger = calculatePortfolioLedger(portfolio, submissions, actionLogs, nowMs);
+  return toCents(ledger.totalRemaining) <= 0;
+}
+
+export function createNextCyclePortfolio(params: {
+  portfolio: Portfolio;
+  submissions: Submission[];
+  actionLogs: AgentActionLog[];
+  nowMs?: number;
+  idSuffix?: string;
+}): {
+  nextPortfolio: Portfolio;
+  autoRetirePrevious: boolean;
+  welcomeMessage: ChatMessage;
+} {
+  const {
+    portfolio,
+    submissions,
+    actionLogs,
+    nowMs = Date.now(),
+    idSuffix = Math.random().toString(36).slice(2, 6),
+  } = params;
+
+  const frequency: PortfolioFrequency =
+    portfolio.frequency && portfolio.frequency !== 'one-time'
+      ? portfolio.frequency
+      : 'monthly';
+  const nowIso = new Date(nowMs).toISOString();
+  const todayStr = nowIso.slice(0, 10);
+
+  const nextPortfolioId = `port-${nowMs}-${idSuffix}`;
+  const scheduleBase =
+    portfolio.nextCycleAt && portfolio.nextCycleAt >= todayStr
+      ? portfolio.nextCycleAt
+      : todayStr;
+  const followingCycleAt = advanceDateByFrequency(scheduleBase, frequency, nowMs);
+
+  const nextCycleLabel = advanceBillingCycleLabel(
+    portfolio.billingCycle,
+    frequency,
+    scheduleBase
+  );
+  const nextTitle = buildNextCycleTitle(
+    portfolio.title,
+    frequency,
+    portfolio.billingCycle,
+    nextCycleLabel
+  );
+
+  const clonedMembers: SiblingMember[] = portfolio.members.map((m) => ({ ...m }));
+
+  const clonedBills: Bill[] = portfolio.bills.map((bill, idx) => ({
+    id: `bill-${nowMs}-${idx}-${idSuffix}`,
+    portfolioId: nextPortfolioId,
+    title: bill.title,
+    category: bill.category,
+    dueDate: advanceDateByFrequency(bill.dueDate, frequency, nowMs),
+    splitMode: bill.splitMode,
+    totalExpectedAmount: bill.totalExpectedAmount,
+    customShares: bill.customShares ? { ...bill.customShares } : undefined,
+    paymentInstructions: bill.paymentInstructions,
+    dailyRemindersEnabled: bill.dailyRemindersEnabled,
+    calendarSyncedAt: undefined,
+    createdAt: nowIso,
+  }));
+
+  const nextPortfolio: Portfolio = {
+    id: nextPortfolioId,
+    title: nextTitle,
+    billingCycle: nextCycleLabel,
+    currency: portfolio.currency,
+    frequency,
+    nextCycleAt: followingCycleAt,
+    parentPortfolioId: portfolio.id,
+    creatorId: portfolio.creatorId,
+    members: clonedMembers,
+    bills: clonedBills,
+    retired: false,
+    createdAt: nowIso,
+  };
+
+  const autoRetirePrevious = shouldAutoRetirePreviousCycle(
+    portfolio,
+    submissions,
+    actionLogs,
+    nowMs
+  );
+
+  const billsSummary =
+    clonedBills.length > 0
+      ? `Copied ${clonedBills.length} bill(s): ${clonedBills
+          .map((b) => `${b.title} (due ${b.dueDate})`)
+          .join(', ')}.`
+      : 'No bills were listed in the prior cycle yet.';
+
+  const previousNote = autoRetirePrevious
+    ? `Previous cycle "${portfolio.title}" had zero unpaid balance and was archived as read-only.`
+    : `Previous cycle "${portfolio.title}" remains active because unpaid balances remain (or no bills were listed).`;
+
+  const welcomeMessage: ChatMessage = {
+    id: `msg-${nowMs}-cycle-${idSuffix}`,
+    portfolioId: nextPortfolioId,
+    senderId: 'system',
+    senderName: 'HatingKapatid',
+    senderRole: 'system',
+    text: `New ${formatPortfolioFrequency(
+      frequency
+    ).toLowerCase()} cycle created: ${nextPortfolio.title} (${nextPortfolio.billingCycle}). ${billsSummary} ${previousNote} Next cycle scheduled for ${followingCycleAt}.`,
+    createdAt: nowIso,
+  };
+
+  return {
+    nextPortfolio,
+    autoRetirePrevious,
+    welcomeMessage,
+  };
+}
+
 
