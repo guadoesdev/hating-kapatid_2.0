@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +9,8 @@ import {
   formatPortfolioFrequency,
   generateIcsEvent,
   getDefaultNextCycleDate,
+  isValidEmailAddress,
+  normalizeEmail,
 } from './shared/ledger';
 import type {
   Bill,
@@ -16,6 +19,8 @@ import type {
   KnowledgeDoc,
   Portfolio,
   PortfolioFrequency,
+  ReferralInvite,
+  RegisteredAccount,
   SiblingMember,
   SplitMode,
 } from './shared/types';
@@ -27,7 +32,10 @@ import {
   runNudgeForPortfolio,
   startDailyReminderScheduler,
 } from './server/cron';
-import { createGoogleCalendarDueEvent } from './server/gmailTool';
+import {
+  createGoogleCalendarDueEvent,
+  sendGmailReferralInviteEmail,
+} from './server/gmailTool';
 import { loadDb, saveDb, saveUploadedImage, UPLOADS_DIR } from './server/store';
 
 function getBearerToken(req: express.Request): string | null {
@@ -64,6 +72,43 @@ function findBillInDb(
     if (bill) return { portfolio, bill };
   }
   return null;
+}
+
+const REFERRAL_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateReferralCode(existingCodes: Set<string>): string {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const bytes = crypto.randomBytes(6);
+    let suffix = '';
+    for (let i = 0; i < 6; i++) {
+      suffix += REFERRAL_ALPHABET[bytes[i] % REFERRAL_ALPHABET.length];
+    }
+    const candidate = `HK-${suffix}`;
+    if (!existingCodes.has(candidate)) {
+      return candidate;
+    }
+  }
+  return `HK-${crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6)}`;
+}
+
+function getSafeOrigin(req: express.Request): string {
+  const rawOrigin = req.headers.origin;
+  if (typeof rawOrigin === 'string') {
+    try {
+      const parsed = new URL(rawOrigin);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid origin
+    }
+  }
+  const host = req.get('host');
+  if (host && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(host)) {
+    const proto = req.protocol === 'https' ? 'https' : 'http';
+    return `${proto}://${host}`;
+  }
+  return 'http://localhost:3000';
 }
 
 async function bootstrap() {
@@ -366,7 +411,7 @@ async function bootstrap() {
     }
   });
 
-  // Update portfolio settings, add a sibling to roster, or retire portfolio
+  // Update portfolio details/settings, add a sibling to roster, or retire portfolio
   app.patch('/api/portfolios/:id', (req, res) => {
     const db = loadDb();
     const portfolio = db.portfolios.find((p) => p.id === req.params.id);
@@ -376,6 +421,12 @@ async function bootstrap() {
 
     const body = req.body as {
       actingSiblingId?: string;
+      title?: string;
+      billingCycle?: string;
+      currency?: string;
+      frequency?: PortfolioFrequency;
+      nextCycleAt?: string;
+      members?: SiblingMember[];
       dailyRemindersEnabled?: boolean;
       retired?: boolean;
       addMember?: {
@@ -386,11 +437,7 @@ async function bootstrap() {
       };
     };
 
-    if (
-      (typeof body.retired === 'boolean' &&
-        (!body.actingSiblingId || body.actingSiblingId !== portfolio.creatorId)) ||
-      (body.actingSiblingId && body.actingSiblingId !== portfolio.creatorId)
-    ) {
+    if (!body.actingSiblingId || body.actingSiblingId !== portfolio.creatorId) {
       return res.status(403).json({
         error: 'Only the Portfolio Creator can update portfolio settings.',
       });
@@ -426,6 +473,129 @@ async function bootstrap() {
       });
     }
 
+    let detailsEdited = false;
+
+    if (typeof body.title === 'string') {
+      const nextTitle = body.title.trim();
+      if (!nextTitle) {
+        return res.status(400).json({ error: 'Portfolio title is required.' });
+      }
+      if (nextTitle !== portfolio.title) {
+        portfolio.title = nextTitle;
+        detailsEdited = true;
+      }
+    }
+
+    if (typeof body.billingCycle === 'string') {
+      const nextCycle = body.billingCycle.trim() || 'Current Cycle';
+      if (nextCycle !== portfolio.billingCycle) {
+        portfolio.billingCycle = nextCycle;
+        detailsEdited = true;
+      }
+    }
+
+    if (typeof body.currency === 'string') {
+      const nextCurrency = body.currency.trim().toUpperCase();
+      if (!nextCurrency || nextCurrency.length > 3) {
+        return res.status(400).json({ error: 'Valid 3-letter currency code is required.' });
+      }
+      if (nextCurrency !== portfolio.currency) {
+        portfolio.currency = nextCurrency;
+        detailsEdited = true;
+      }
+    }
+
+    if (body.frequency !== undefined) {
+      if (!VALID_FREQUENCIES.has(body.frequency)) {
+        return res.status(400).json({ error: 'Invalid portfolio frequency.' });
+      }
+      if (body.frequency === 'one-time') {
+        if (portfolio.frequency !== 'one-time' || portfolio.nextCycleAt) {
+          detailsEdited = true;
+        }
+        portfolio.frequency = 'one-time';
+        portfolio.nextCycleAt = undefined;
+        portfolio.nextCycleGeneratedAt = undefined;
+      } else {
+        const rawNext = (body.nextCycleAt ?? portfolio.nextCycleAt ?? '').trim();
+        let nextCycleAt: string;
+        if (rawNext) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(rawNext)) {
+            return res.status(400).json({
+              error: 'Valid Next Cycle Date (YYYY-MM-DD) is required for recurring portfolios.',
+            });
+          }
+          nextCycleAt = rawNext;
+        } else {
+          nextCycleAt = getDefaultNextCycleDate(body.frequency);
+        }
+        if (
+          portfolio.frequency !== body.frequency ||
+          portfolio.nextCycleAt !== nextCycleAt
+        ) {
+          detailsEdited = true;
+        }
+        portfolio.frequency = body.frequency;
+        portfolio.nextCycleAt = nextCycleAt;
+      }
+    } else if (
+      typeof body.nextCycleAt === 'string' &&
+      portfolio.frequency &&
+      portfolio.frequency !== 'one-time'
+    ) {
+      const rawNext = body.nextCycleAt.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawNext)) {
+        return res.status(400).json({
+          error: 'Valid Next Cycle Date (YYYY-MM-DD) is required.',
+        });
+      }
+      if (portfolio.nextCycleAt !== rawNext) {
+        portfolio.nextCycleAt = rawNext;
+        detailsEdited = true;
+      }
+    }
+
+    if (Array.isArray(body.members)) {
+      if (body.members.length === 0) {
+        return res
+          .status(400)
+          .json({ error: 'At least one household member is required.' });
+      }
+      const existingIds = new Set(portfolio.members.map((m) => m.id));
+      const sanitizedMembers: SiblingMember[] = body.members.map((m, idx) => {
+        const id = (m.id || '').trim() || `sib-${Date.now()}-${idx}`;
+        const name = (m.name || '').trim() || `Sibling ${idx + 1}`;
+        const nickname = (m.nickname || m.name || '').trim() || name;
+        const email = (m.email || '').trim();
+        const role =
+          id === portfolio.creatorId ? ('creator' as const) : ('member' as const);
+        return { id, name, nickname, email, role };
+      });
+
+      if (!sanitizedMembers.some((m) => m.id === portfolio.creatorId)) {
+        return res.status(400).json({
+          error: 'Portfolio Creator cannot be removed from the sibling roster.',
+        });
+      }
+
+      const newlyAdded = sanitizedMembers.filter((m) => !existingIds.has(m.id));
+      portfolio.members = sanitizedMembers;
+
+      if (newlyAdded.length > 0) {
+        for (const bill of portfolio.bills) {
+          if (bill.splitMode === 'custom') {
+            bill.customShares = bill.customShares ?? {};
+            for (const added of newlyAdded) {
+              if (bill.customShares[added.id] === undefined) {
+                bill.customShares[added.id] = 0;
+              }
+            }
+          }
+        }
+      }
+      detailsEdited = true;
+    }
+
     if (typeof body.dailyRemindersEnabled === 'boolean') {
       for (const bill of portfolio.bills) {
         bill.dailyRemindersEnabled = body.dailyRemindersEnabled;
@@ -454,6 +624,21 @@ async function bootstrap() {
           );
         }
       }
+    }
+
+    if (detailsEdited) {
+      const creator =
+        portfolio.members.find((m) => m.id === portfolio.creatorId)?.nickname ??
+        'Creator';
+      db.messages.push({
+        id: `msg-${Date.now()}-edit`,
+        portfolioId: portfolio.id,
+        senderId: 'system',
+        senderName: 'HatingKapatid',
+        senderRole: 'system',
+        text: `Creator ${creator} updated portfolio settings for "${portfolio.title}" (${portfolio.billingCycle}).`,
+        createdAt: new Date().toISOString(),
+      });
     }
 
     saveDb(db);
@@ -926,6 +1111,220 @@ async function bootstrap() {
     } catch (err) {
       return res.status(502).json({
         error: err instanceof Error ? err.message : 'Failed to fetch Gmail receipts.',
+      });
+    }
+  });
+
+  // Create or resend a referral code invite for an unregistered email (Creator-only)
+  app.post('/api/invites', async (req, res) => {
+    try {
+      const db = loadDb();
+      const body = (req.body ?? {}) as {
+        actingSiblingId?: string;
+        portfolioId?: string;
+        email?: string;
+        recipientName?: string;
+        sendEmail?: boolean;
+      };
+
+      const portfolio = db.portfolios.find((p) => p.id === body.portfolioId);
+      if (!portfolio) {
+        return res.status(404).json({ error: 'Portfolio not found.' });
+      }
+      if (portfolio.retired) {
+        return res.status(409).json({
+          error: 'Cannot send invites from a retired portfolio.',
+        });
+      }
+      if (!body.actingSiblingId || body.actingSiblingId !== portfolio.creatorId) {
+        return res.status(403).json({
+          error: 'Only the Portfolio Creator can send registration invites.',
+        });
+      }
+
+      const rawEmail = body.email ?? '';
+      const email = normalizeEmail(rawEmail);
+      if (!isValidEmailAddress(email)) {
+        return res.status(400).json({ error: 'Please provide a valid email address.' });
+      }
+
+      const alreadyRegistered = db.registeredAccounts.some(
+        (acct) => normalizeEmail(acct.email) === email
+      );
+      if (alreadyRegistered) {
+        return res.status(409).json({
+          error: 'This email is already registered to HatingKapatid.',
+        });
+      }
+
+      const creator =
+        portfolio.members.find((m) => m.id === portfolio.creatorId) ??
+        portfolio.members[0];
+      const recipientName = (body.recipientName ?? '').trim();
+
+      let invite = db.referralInvites.find(
+        (inv) => inv.status === 'pending' && normalizeEmail(inv.email) === email
+      );
+
+      if (invite) {
+        if (recipientName) {
+          invite.recipientName = recipientName;
+        }
+        invite.portfolioId = portfolio.id;
+        invite.invitedBySiblingId = creator.id;
+        invite.invitedByName = creator.nickname || creator.name;
+      } else {
+        const existingCodes = new Set(db.referralInvites.map((inv) => inv.code));
+        invite = {
+          id: `inv-${Date.now()}`,
+          code: generateReferralCode(existingCodes),
+          email,
+          recipientName,
+          portfolioId: portfolio.id,
+          invitedBySiblingId: creator.id,
+          invitedByName: creator.nickname || creator.name,
+          status: 'pending',
+          emailSentViaGmail: false,
+          createdAt: new Date().toISOString(),
+        };
+        db.referralInvites.unshift(invite);
+      }
+
+      const invitePath = `/?invite=${encodeURIComponent(invite.code)}&email=${encodeURIComponent(invite.email)}`;
+      const inviteUrl = `${getSafeOrigin(req)}${invitePath}`;
+
+      const token = getBearerToken(req);
+      let emailSentViaGmail = false;
+      let gmailError: string | undefined;
+
+      if (token && body.sendEmail !== false) {
+        const sendRes = await sendGmailReferralInviteEmail({
+          accessToken: token,
+          toEmail: invite.email,
+          toName: invite.recipientName,
+          inviterName: invite.invitedByName,
+          portfolioTitle: portfolio.title,
+          referralCode: invite.code,
+          inviteUrl,
+        });
+        emailSentViaGmail = sendRes.ok;
+        if (sendRes.ok) {
+          invite.emailSentViaGmail = true;
+        } else {
+          gmailError = sendRes.error;
+        }
+      }
+
+      saveDb(db);
+      return res.status(201).json({
+        invite,
+        invitePath,
+        inviteUrl,
+        emailSentViaGmail,
+        gmailError,
+        db,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to create invite.',
+      });
+    }
+  });
+
+  // Lookup referral invite metadata by code
+  app.get('/api/invites/:code', (req, res) => {
+    const db = loadDb();
+    const code = (req.params.code ?? '').trim().toUpperCase();
+    if (!code) {
+      return res.status(400).json({ error: 'Referral code is required.' });
+    }
+    const invite = db.referralInvites.find((inv) => inv.code.toUpperCase() === code);
+    if (!invite) {
+      return res.status(404).json({ error: 'Invalid or unknown referral code.' });
+    }
+    if (invite.status === 'accepted') {
+      return res.status(409).json({
+        error: 'This referral code has already been used to register.',
+      });
+    }
+    const portfolio = db.portfolios.find((p) => p.id === invite.portfolioId);
+    return res.json({
+      invite: {
+        ...invite,
+        portfolioTitle: portfolio?.title ?? 'Household Portfolio',
+      },
+    });
+  });
+
+  // Complete registration using a single-use referral code
+  app.post('/api/register', (req, res) => {
+    try {
+      const db = loadDb();
+      const body = (req.body ?? {}) as {
+        code?: string;
+        email?: string;
+        name?: string;
+        nickname?: string;
+      };
+
+      const code = (body.code ?? '').trim().toUpperCase();
+      const email = normalizeEmail(body.email ?? '');
+      const name = (body.name ?? '').trim();
+      const nickname = (body.nickname ?? '').trim() || name;
+
+      if (!code) {
+        return res.status(400).json({ error: 'Referral code is required.' });
+      }
+      if (!isValidEmailAddress(email)) {
+        return res.status(400).json({ error: 'A valid email address is required.' });
+      }
+      if (!name) {
+        return res.status(400).json({ error: 'Full name is required to register.' });
+      }
+
+      const invite = db.referralInvites.find((inv) => inv.code.toUpperCase() === code);
+      if (!invite) {
+        return res.status(404).json({ error: 'Invalid referral code.' });
+      }
+      if (invite.status !== 'pending') {
+        return res.status(409).json({
+          error: 'This referral code has already been redeemed.',
+        });
+      }
+      if (normalizeEmail(invite.email) !== email) {
+        return res.status(400).json({
+          error: `Email must match the invited address (${invite.email}).`,
+        });
+      }
+
+      const alreadyRegistered = db.registeredAccounts.some(
+        (acct) => normalizeEmail(acct.email) === email
+      );
+      if (alreadyRegistered) {
+        return res.status(409).json({
+          error: 'This email is already registered to HatingKapatid.',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const account: RegisteredAccount = {
+        id: `acct-${Date.now()}`,
+        email,
+        name,
+        nickname,
+        referralCodeUsed: invite.code,
+        registeredAt: nowIso,
+      };
+
+      invite.status = 'accepted';
+      invite.acceptedAt = nowIso;
+      db.registeredAccounts.unshift(account);
+
+      saveDb(db);
+      return res.status(201).json({ account, invite, db });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to complete registration.',
       });
     }
   });

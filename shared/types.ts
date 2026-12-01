@@ -183,11 +183,38 @@ export interface PortfolioLedgerSummary {
   eligibleUnpaidSiblings: SiblingBalanceSummary[];
 }
 
+export interface RegisteredAccount {
+  id: string;
+  email: string; // normalized lowercase
+  name: string;
+  nickname: string;
+  referralCodeUsed: string;
+  registeredAt: string;
+}
+
+export type ReferralInviteStatus = 'pending' | 'accepted';
+
+export interface ReferralInvite {
+  id: string;
+  code: string;
+  email: string; // normalized lowercase
+  recipientName: string;
+  portfolioId: string;
+  invitedBySiblingId: string;
+  invitedByName: string;
+  status: ReferralInviteStatus;
+  emailSentViaGmail: boolean;
+  createdAt: string;
+  acceptedAt?: string;
+}
+
 export interface AppDatabase {
   portfolios: Portfolio[];
   messages: ChatMessage[];
   submissions: Submission[];
   knowledgeDocs: KnowledgeDoc[];
   actionLogs: AgentActionLog[];
+  registeredAccounts: RegisteredAccount[];
+  referralInvites: ReferralInvite[];
   lastCronRunAt: string | null;
 }

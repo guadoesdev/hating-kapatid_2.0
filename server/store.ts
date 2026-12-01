@@ -477,6 +477,8 @@ export function createSeedDatabase(): AppDatabase {
       },
     ],
     actionLogs: [],
+    registeredAccounts: [],
+    referralInvites: [],
   };
 }
 
@@ -541,7 +543,17 @@ function migrateIfNeeded(rawDb: AppDatabase): AppDatabase {
     }
   );
 
-  if (!migrated) return rawDb;
+  if (!migrated) {
+    return {
+      ...rawDb,
+      registeredAccounts: Array.isArray(rawDb.registeredAccounts)
+        ? rawDb.registeredAccounts
+        : [],
+      referralInvites: Array.isArray(rawDb.referralInvites)
+        ? rawDb.referralInvites
+        : [],
+    };
+  }
 
   const billMap = new Map<string, Bill>();
   for (const port of portfolios) {
@@ -553,6 +565,12 @@ function migrateIfNeeded(rawDb: AppDatabase): AppDatabase {
   const nextDb: AppDatabase = {
     ...rawDb,
     portfolios,
+    registeredAccounts: Array.isArray(rawDb.registeredAccounts)
+      ? rawDb.registeredAccounts
+      : [],
+    referralInvites: Array.isArray(rawDb.referralInvites)
+      ? rawDb.referralInvites
+      : [],
     submissions: rawDb.submissions.map((s) => {
       if (s.billId) return s;
       const fallbackBill = billMap.get(s.portfolioId);

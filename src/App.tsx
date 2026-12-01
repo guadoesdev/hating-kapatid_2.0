@@ -26,8 +26,10 @@ import { ConnectorsPanel } from './components/ConnectorsPanel';
 import { CreateBillModal } from './components/CreateBillModal';
 import { CreatePortfolioModal } from './components/CreatePortfolioModal';
 import { DocumentsPanel } from './components/DocumentsPanel';
+import type { EditPortfolioPayload } from './components/EditPortfolioModal';
 import { LedgerPanel } from './components/LedgerPanel';
 import { PortfoliosPanel } from './components/PortfoliosPanel';
+import { ReferralRegisterModal } from './components/ReferralRegisterModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar, type ActiveTab } from './components/TopBar';
 
@@ -43,9 +45,29 @@ export default function App() {
   const [newPortfolioOpen, setNewPortfolioOpen] = useState(false);
   const [newBillOpen, setNewBillOpen] = useState(false);
   const [sendingChat, setSendingChat] = useState(false);
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [registerPrefill, setRegisterPrefill] = useState<{
+    code?: string;
+    email?: string;
+  }>({});
+  const [registerBanner, setRegisterBanner] = useState<string | null>(null);
 
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [workspaceConnected, setWorkspaceConnected] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = params.get('invite')?.trim();
+    const inviteEmail = params.get('email')?.trim();
+    if (inviteCode) {
+      setRegisterPrefill({
+        code: inviteCode,
+        email: inviteEmail || undefined,
+      });
+      setRegisterModalOpen(true);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     const unsub = initWorkspaceAuth(
@@ -237,6 +259,18 @@ export default function App() {
     }
   };
 
+  const handleEditPortfolio = async (
+    portfolioId: string,
+    payload: EditPortfolioPayload
+  ) => {
+    if (!actingSibling) return;
+    const res = await updatePortfolioSettings(portfolioId, {
+      actingSiblingId: actingSibling.id,
+      ...payload,
+    });
+    setDb(res.db);
+  };
+
   const handleGenerateNextCycle = async (portfolioId: string) => {
     if (!actingSibling) {
       throw new Error('No active household member selected.');
@@ -351,20 +385,49 @@ export default function App() {
             actingSiblingId={actingSibling.id}
             onSelectPortfolio={handleSelectPortfolio}
             onSelectActingSibling={setActingSiblingId}
+            onOpenRegisterModal={(prefill) => {
+              setRegisterPrefill(prefill ?? {});
+              setRegisterModalOpen(true);
+            }}
             mobileOpen={mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
           />
 
           <main className="min-w-0 flex-1 overflow-hidden bg-slate-50">
+            {registerBanner && (
+              <div
+                role="status"
+                className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-2.5 text-xs font-medium text-green-800 lg:mx-8"
+              >
+                <span>{registerBanner}</span>
+                <button
+                  type="button"
+                  onClick={() => setRegisterBanner(null)}
+                  className="text-green-900 hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             {activeTab === 'portfolios' && (
               <PortfoliosPanel
                 portfolios={db.portfolios}
                 activePortfolio={activePortfolio}
                 submissions={db.submissions}
                 actionLogs={db.actionLogs}
+                registeredAccounts={db.registeredAccounts ?? []}
+                referralInvites={db.referralInvites ?? []}
                 actingSibling={actingSibling}
+                workspaceConnected={workspaceConnected}
+                onDbUpdate={setDb}
+                onOpenRegisterModal={(prefill) => {
+                  setRegisterPrefill(prefill);
+                  setRegisterModalOpen(true);
+                }}
                 onSelectPortfolio={handleSelectPortfolio}
                 onOpenNewBillModal={handleOpenNewBill}
+                onEditPortfolio={handleEditPortfolio}
                 onToggleBillReminders={handleToggleBillReminders}
                 onRetirePortfolio={handleRetirePortfolio}
                 onGenerateNextCycle={handleGenerateNextCycle}
@@ -392,8 +455,15 @@ export default function App() {
                 portfolio={activePortfolio}
                 submissions={db.submissions}
                 actionLogs={db.actionLogs}
+                registeredAccounts={db.registeredAccounts ?? []}
+                referralInvites={db.referralInvites ?? []}
                 actingSibling={actingSibling}
                 workspaceConnected={workspaceConnected}
+                onDbUpdate={setDb}
+                onOpenRegisterModal={(prefill) => {
+                  setRegisterPrefill(prefill);
+                  setRegisterModalOpen(true);
+                }}
                 onReviewSubmission={handleReviewSubmission}
                 onManualNudge={handleManualNudge}
                 onToggleDailyReminders={handleToggleDailyReminders}
@@ -440,6 +510,17 @@ export default function App() {
         portfolio={activePortfolio}
         onClose={() => setNewBillOpen(false)}
         onCreate={handleCreateBill}
+      />
+
+      <ReferralRegisterModal
+        open={registerModalOpen}
+        initialCode={registerPrefill.code}
+        initialEmail={registerPrefill.email}
+        onClose={() => setRegisterModalOpen(false)}
+        onRegistered={(nextDb, msg) => {
+          setDb(nextDb);
+          setRegisterBanner(msg);
+        }}
       />
     </div>
   );

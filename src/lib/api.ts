@@ -7,6 +7,8 @@ import type {
   MessageIntent,
   Portfolio,
   PortfolioFrequency,
+  ReferralInvite,
+  RegisteredAccount,
   SiblingMember,
   SplitMode,
   Submission,
@@ -103,6 +105,12 @@ export async function updatePortfolioSettings(
   portfolioId: string,
   payload: {
     actingSiblingId: string;
+    title?: string;
+    billingCycle?: string;
+    currency?: string;
+    frequency?: PortfolioFrequency;
+    nextCycleAt?: string;
+    members?: SiblingMember[];
     dailyRemindersEnabled?: boolean;
     retired?: boolean;
     addMember?: {
@@ -268,6 +276,53 @@ export async function fetchRecentGmailReceipts(): Promise<{
 }> {
   const res = await fetch('/api/gmail/recent-receipts', {
     headers: buildHeaders(false),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function sendReferralInvite(payload: {
+  actingSiblingId: string;
+  portfolioId: string;
+  email: string;
+  recipientName?: string;
+  sendEmail?: boolean;
+}): Promise<{
+  invite: ReferralInvite;
+  invitePath: string;
+  inviteUrl: string;
+  emailSentViaGmail: boolean;
+  gmailError?: string;
+  db: AppDatabase;
+}> {
+  const res = await fetch('/api/invites', {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function lookupReferralInvite(code: string): Promise<{
+  invite: ReferralInvite & { portfolioTitle: string };
+}> {
+  const res = await fetch(`/api/invites/${encodeURIComponent(code)}`);
+  return parseJsonOrThrow(res);
+}
+
+export async function registerWithReferralCode(payload: {
+  code: string;
+  email: string;
+  name: string;
+  nickname?: string;
+}): Promise<{
+  account: RegisteredAccount;
+  invite: ReferralInvite;
+  db: AppDatabase;
+}> {
+  const res = await fetch('/api/register', {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify(payload),
   });
   return parseJsonOrThrow(res);
 }

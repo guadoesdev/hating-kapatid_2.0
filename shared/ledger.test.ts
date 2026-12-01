@@ -2,22 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   advanceDateByFrequency,
+  calculateCycleOverview,
   calculatePortfolioLedger,
   createNextCyclePortfolio,
   filterSubmissionsByTab,
   findDuplicateReferenceSubmission,
   generateIcsEvent,
+  getBillDueStatus,
   getBillSiblingExpectedShare,
   getDefaultNearingDeadlinePortfolio,
+  getEmailRegistrationStatus,
   isBillDueForDailyReminder,
   isPortfolioDueForDailyReminder,
   isPortfolioDueForNextCycle,
+  isValidEmailAddress,
+  normalizeEmail,
   shouldAutoRetirePreviousCycle,
   sortPortfoliosByNearingDeadline,
   TWENTY_FOUR_HOURS_MS,
   validateExtractedSubmission,
 } from './ledger';
-import type { AgentActionLog, Portfolio, Submission } from './types';
+import type {
+  AgentActionLog,
+  Portfolio,
+  ReferralInvite,
+  RegisteredAccount,
+  Submission,
+} from './types';
 
 const basePortfolio: Portfolio = {
   id: 'port-nov',
@@ -611,5 +622,274 @@ test('shouldAutoRetirePreviousCycle retires settled portfolios but keeps 0-bill 
   });
   assert.equal(autoRetirePrevious, true);
 });
+
+test('getBillDueStatus returns paid, upcoming, or overdue with paid taking precedence over past due dates', () => {
+  const nowMs = Date.parse('2026-12-01T12:00:00.000Z');
+  const pastBill = { ...basePortfolio.bills[0], dueDate: '2026-11-29' };
+  const todayBill = { ...basePortfolio.bills[0], dueDate: '2026-12-01' };
+  const futureBill = { ...basePortfolio.bills[0], dueDate: '2026-12-10' };
+  const openBill = {
+    ...basePortfolio.bills[0],
+    splitMode: 'open' as const,
+    totalExpectedAmount: 0,
+    dueDate: '2026-11-29',
+  };
+
+  // Settled past-due bill should be 'paid', not 'overdue'
+  assert.equal(
+    getBillDueStatus(
+      pastBill,
+      { totalExpected: 4500, totalApproved: 4500, totalRemaining: 0 },
+      nowMs
+    ),
+    'paid'
+  );
+
+  // Unpaid past-due bill should be 'overdue'
+  assert.equal(
+    getBillDueStatus(
+      pastBill,
+      { totalExpected: 4500, totalApproved: 1500, totalRemaining: 3000 },
+      nowMs
+    ),
+    'overdue'
+  );
+
+  // Unpaid due-today or future bill should be 'upcoming'
+  assert.equal(
+    getBillDueStatus(
+      todayBill,
+      { totalExpected: 4500, totalApproved: 0, totalRemaining: 4500 },
+      nowMs
+    ),
+    'upcoming'
+  );
+  assert.equal(
+    getBillDueStatus(
+      futureBill,
+      { totalExpected: 4500, totalApproved: 0, totalRemaining: 4500 },
+      nowMs
+    ),
+    'upcoming'
+  );
+
+  // Open-split bill with approved contribution is 'paid', with 0 approved is 'overdue' if past due
+  assert.equal(
+    getBillDueStatus(
+      openBill,
+      { totalExpected: 0, totalApproved: 500, totalRemaining: 0 },
+      nowMs
+    ),
+    'paid'
+  );
+  assert.equal(
+    getBillDueStatus(
+      openBill,
+      { totalExpected: 0, totalApproved: 0, totalRemaining: 0 },
+      nowMs
+    ),
+    'overdue'
+  );
+});
+
+test('calculateCycleOverview summarizes active portfolios for current month vs previous cycle and skips retired', () => {
+  const decNow = Date.parse('2026-12-01T12:00:00.000Z');
+  const port1: Portfolio = {
+    ...basePortfolio,
+    id: 'port-1',
+    bills: [
+      {
+        ...basePortfolio.bills[0],
+        id: 'b-dec-1',
+        portfolioId: 'port-1',
+        dueDate: '2026-12-01',
+        totalExpectedAmount: 6300,
+      },
+      {
+        ...basePortfolio.bills[0],
+        id: 'b-nov-1',
+        portfolioId: 'port-1',
+        dueDate: '2026-11-29',
+        totalExpectedAmount: 900,
+      },
+    ],
+  };
+  const port2: Portfolio = {
+    ...basePortfolio,
+    id: 'port-2',
+    bills: [
+      {
+        ...basePortfolio.bills[0],
+        id: 'b-dec-2',
+        portfolioId: 'port-2',
+        dueDate: '2026-12-04',
+        totalExpectedAmount: 3600,
+      },
+    ],
+  };
+  const retiredPort: Portfolio = {
+    ...basePortfolio,
+    id: 'port-ret',
+    retired: true,
+    bills: [
+      {
+        ...basePortfolio.bills[0],
+        id: 'b-ret',
+        portfolioId: 'port-ret',
+        dueDate: '2026-12-02',
+        totalExpectedAmount: 5000,
+      },
+    ],
+  };
+
+  const subs: Submission[] = [
+    {
+      id: 'sub-c1',
+      portfolioId: 'port-1',
+      billId: 'b-dec-1',
+      siblingId: 'sib-mara',
+      siblingName: 'Ate Mara',
+      messageId: 'm1',
+      status: 'APPROVED',
+      proofText: 'Paid 2100',
+      approvedAmount: 2100,
+      extracted: {
+        amount: 2100,
+        currency: 'PHP',
+        payerName: 'Mara',
+        paidAt: '2026-12-01',
+        referenceNumber: 'R1',
+        paymentChannel: 'GCash',
+        confidenceScore: 0.99,
+        clarityNotes: 'Clear',
+      },
+      emailCheck: {
+        emailConnected: false,
+        checked: false,
+        matched: false,
+        checkedAt: '2026-12-01T00:00:00Z',
+        summaryNote: 'None',
+      },
+      flagReasons: [],
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'sub-p1',
+      portfolioId: 'port-1',
+      billId: 'b-nov-1',
+      siblingId: 'sib-mara',
+      siblingName: 'Ate Mara',
+      messageId: 'm2',
+      status: 'APPROVED',
+      proofText: 'Paid 900',
+      approvedAmount: 900,
+      extracted: {
+        amount: 900,
+        currency: 'PHP',
+        payerName: 'Mara',
+        paidAt: '2026-11-29',
+        referenceNumber: 'R2',
+        paymentChannel: 'GCash',
+        confidenceScore: 0.99,
+        clarityNotes: 'Clear',
+      },
+      emailCheck: {
+        emailConnected: false,
+        checked: false,
+        matched: false,
+        checkedAt: '2026-11-29T00:00:00Z',
+        summaryNote: 'None',
+      },
+      flagReasons: [],
+      createdAt: '2026-11-29T00:00:00Z',
+    },
+  ];
+
+  const overview = calculateCycleOverview([port1, port2, retiredPort], subs, decNow);
+  assert.equal(overview.activePortfolioCount, 2);
+  assert.equal(overview.currentMonth.monthKey, '2026-12');
+  assert.equal(overview.currentMonth.label, 'Dec 2026');
+  assert.equal(overview.currentMonth.totalExpected, 9900);
+  assert.equal(overview.currentMonth.totalApproved, 2100);
+  assert.equal(overview.currentMonth.billCount, 2);
+  assert.equal(overview.currentMonth.portfolioCount, 2);
+
+  assert.equal(overview.previousCycle.monthKey, '2026-11');
+  assert.equal(overview.previousCycle.label, 'Nov 2026');
+  assert.equal(overview.previousCycle.totalExpected, 900);
+  assert.equal(overview.previousCycle.totalApproved, 900);
+  assert.equal(overview.previousCycle.billCount, 1);
+
+  assert.equal(overview.deltaAmount, 9000);
+  assert.equal(overview.deltaPercent, 1000);
+
+  // Verify January rolls back cleanly to December of the prior year
+  const janNow = Date.parse('2027-01-10T12:00:00.000Z');
+  const janOverview = calculateCycleOverview([port1], [], janNow);
+  assert.equal(janOverview.currentMonth.monthKey, '2027-01');
+  assert.equal(janOverview.previousCycle.monthKey, '2026-12');
+  assert.equal(janOverview.previousCycle.totalExpected, 6300);
+});
+
+test('getEmailRegistrationStatus distinguishes empty, invalid, unregistered, pending invite, and registered accounts', () => {
+  const accounts: RegisteredAccount[] = [
+    {
+      id: 'acct-1',
+      email: 'mara.santos@household.local',
+      name: 'Mara Santos',
+      nickname: 'Ate Mara',
+      referralCodeUsed: 'HK-AAA111',
+      registeredAt: '2026-12-01T00:00:00.000Z',
+    },
+  ];
+  const invites: ReferralInvite[] = [
+    {
+      id: 'inv-1',
+      code: 'HK-BBB222',
+      email: 'paolo.santos@household.local',
+      recipientName: 'Kuya Paolo',
+      portfolioId: 'port-nov',
+      invitedBySiblingId: 'sib-mara',
+      invitedByName: 'Ate Mara',
+      status: 'pending',
+      emailSentViaGmail: false,
+      createdAt: '2026-12-01T01:00:00.000Z',
+    },
+    {
+      id: 'inv-accepted',
+      code: 'HK-AAA111',
+      email: 'mara.santos@household.local',
+      recipientName: 'Ate Mara',
+      portfolioId: 'port-nov',
+      invitedBySiblingId: 'sib-mara',
+      invitedByName: 'Ate Mara',
+      status: 'accepted',
+      emailSentViaGmail: false,
+      createdAt: '2026-11-30T01:00:00.000Z',
+      acceptedAt: '2026-12-01T00:00:00.000Z',
+    },
+  ];
+
+  assert.equal(normalizeEmail('  Mara.Santos@Household.LOCAL '), 'mara.santos@household.local');
+  assert.equal(isValidEmailAddress('not-an-email'), false);
+  assert.equal(isValidEmailAddress('bea@example.com'), true);
+
+  assert.equal(getEmailRegistrationStatus('   ', accounts, invites).state, 'empty');
+  assert.equal(getEmailRegistrationStatus('bad@', accounts, invites).state, 'invalid');
+  assert.equal(
+    getEmailRegistrationStatus('Mara.Santos@household.local', accounts, invites).state,
+    'registered'
+  );
+  const invitedRes = getEmailRegistrationStatus('PAOLO.SANTOS@household.local', accounts, invites);
+  assert.equal(invitedRes.state, 'invited');
+  assert.equal(invitedRes.pendingInvite?.code, 'HK-BBB222');
+
+  assert.equal(
+    getEmailRegistrationStatus('bea.santos@household.local', accounts, invites).state,
+    'unregistered'
+  );
+});
+
+
 
 

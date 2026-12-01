@@ -295,3 +295,70 @@ export async function createGoogleCalendarDueEvent(params: {
   const data = (await res.json()) as { htmlLink?: string };
   return { ok: true, htmlLink: data.htmlLink };
 }
+
+export async function sendGmailReferralInviteEmail(params: {
+  accessToken: string;
+  toEmail: string;
+  toName: string;
+  inviterName: string;
+  portfolioTitle: string;
+  referralCode: string;
+  inviteUrl: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const {
+    accessToken,
+    toEmail,
+    toName,
+    inviterName,
+    portfolioTitle,
+    referralCode,
+    inviteUrl,
+  } = params;
+
+  const subject = `[HatingKapatid] You're invited to join "${portfolioTitle}"`;
+  const body = [
+    `Hi ${toName || 'there'},`,
+    '',
+    `${inviterName} invited you to register on HatingKapatid for "${portfolioTitle}".`,
+    '',
+    `Your referral code: ${referralCode}`,
+    `Register directly here: ${inviteUrl}`,
+    '',
+    'Open the link above (or choose "Redeem Referral Code" inside HatingKapatid) to finish registering your email.',
+    '',
+    '— HatingKapatid ("Walang tampuhan sa bayarin")',
+  ].join('\r\n');
+
+  const rawMessage = [
+    `To: ${toEmail}`,
+    `Subject: ${subject}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    '',
+    body,
+  ].join('\r\n');
+
+  const encoded = Buffer.from(rawMessage)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+  const res = await fetch(
+    'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ raw: encoded }),
+    }
+  );
+
+  if (!res.ok) {
+    const text = await res.text();
+    return { ok: false, error: `Gmail invite send failed (${res.status}): ${text}` };
+  }
+  return { ok: true };
+}

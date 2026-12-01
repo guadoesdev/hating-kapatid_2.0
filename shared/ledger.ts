@@ -8,6 +8,8 @@ import type {
   Portfolio,
   PortfolioFrequency,
   PortfolioLedgerSummary,
+  ReferralInvite,
+  RegisteredAccount,
   SiblingBalanceSummary,
   SiblingMember,
   Submission,
@@ -409,10 +411,29 @@ export function generateIcsEvent(bill: Bill, portfolio: Portfolio): string {
 
 export type SubmissionFilterTab = 'all' | 'pending' | 'overdue' | 'paid';
 
+export type BillDueStatus = 'paid' | 'upcoming' | 'overdue';
+
 export function isBillOverdue(bill: Bill, nowMs: number = Date.now()): boolean {
   if (!bill.dueDate) return false;
   const dueMs = Date.parse(`${bill.dueDate}T23:59:59`);
   return Number.isFinite(dueMs) && dueMs < nowMs;
+}
+
+export function getBillDueStatus(
+  bill: Bill,
+  summary?: Pick<BillSummary, 'totalExpected' | 'totalApproved' | 'totalRemaining'>,
+  nowMs: number = Date.now()
+): BillDueStatus {
+  const expectedCents = toCents(summary?.totalExpected ?? bill.totalExpectedAmount);
+  const approvedCents = toCents(summary?.totalApproved ?? 0);
+  const remainingCents = toCents(summary?.totalRemaining ?? bill.totalExpectedAmount);
+
+  const isPaid =
+    expectedCents > 0 ? remainingCents <= 0 : approvedCents > 0;
+
+  if (isPaid) return 'paid';
+  if (isBillOverdue(bill, nowMs)) return 'overdue';
+  return 'upcoming';
 }
 
 export function isSubmissionOverdue(
@@ -864,5 +885,196 @@ export function createNextCyclePortfolio(params: {
     welcomeMessage,
   };
 }
+
+export interface CyclePeriodSummary {
+  monthKey: string; // YYYY-MM
+  label: string; // e.g. Dec 2026
+  totalExpected: number;
+  totalApproved: number;
+  totalRemaining: number;
+  billCount: number;
+  portfolioCount: number;
+}
+
+export interface CycleOverviewSummary {
+  currency: string;
+  activePortfolioCount: number;
+  currentMonth: CyclePeriodSummary;
+  previousCycle: CyclePeriodSummary;
+  deltaAmount: number;
+  deltaPercent: number | null;
+}
+
+function formatMonthKeyLabel(year: number, monthZeroBased: number): string {
+  return `${SHORT_MONTHS[monthZeroBased]} ${year}`;
+}
+
+function summarizeMonthAcrossPortfolios(
+  activePortfolios: Portfolio[],
+  submissions: Submission[],
+  monthKey: string,
+  label: string
+): CyclePeriodSummary {
+  let expectedCents = 0;
+  let approvedCents = 0;
+  let billCount = 0;
+  const portfolioIdsWithBills = new Set<string>();
+
+  for (const portfolio of activePortfolios) {
+    const portfolioApprovedSubs = submissions.filter(
+      (s) => s.portfolioId === portfolio.id && s.status === 'APPROVED'
+    );
+
+    for (const bill of portfolio.bills) {
+      if (!bill.dueDate || !bill.dueDate.startsWith(monthKey)) {
+        continue;
+      }
+      billCount += 1;
+      portfolioIdsWithBills.add(portfolio.id);
+      expectedCents += toCents(getBillExpectedTotal(bill, portfolio.members));
+      approvedCents += portfolioApprovedSubs
+        .filter((s) => s.billId === bill.id)
+        .reduce(
+          (sum, s) => sum + toCents(s.approvedAmount ?? s.extracted.amount ?? 0),
+          0
+        );
+    }
+  }
+
+  return {
+    monthKey,
+    label,
+    totalExpected: fromCents(expectedCents),
+    totalApproved: fromCents(approvedCents),
+    totalRemaining: fromCents(Math.max(0, expectedCents - approvedCents)),
+    billCount,
+    portfolioCount: portfolioIdsWithBills.size,
+  };
+}
+
+export function calculateCycleOverview(
+  portfolios: Portfolio[],
+  submissions: Submission[],
+  nowMs: number = Date.now()
+): CycleOverviewSummary {
+  const activePortfolios = portfolios.filter((p) => !p.retired);
+  const currency = activePortfolios[0]?.currency || portfolios[0]?.currency || 'PHP';
+
+  const nowDate = new Date(nowMs);
+  const currYear = nowDate.getUTCFullYear();
+  const currMonth = nowDate.getUTCMonth(); // 0-based
+  const currentMonthKey = `${currYear}-${String(currMonth + 1).padStart(2, '0')}`;
+  const currentLabel = formatMonthKeyLabel(currYear, currMonth);
+
+  const prevMonthTotal = currYear * 12 + currMonth - 1;
+  const prevYear = Math.floor(prevMonthTotal / 12);
+  const prevMonth = prevMonthTotal % 12;
+  const prevMonthKey = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}`;
+  const prevLabel = formatMonthKeyLabel(prevYear, prevMonth);
+
+  const currentMonth = summarizeMonthAcrossPortfolios(
+    activePortfolios,
+    submissions,
+    currentMonthKey,
+    currentLabel
+  );
+  const previousCycle = summarizeMonthAcrossPortfolios(
+    activePortfolios,
+    submissions,
+    prevMonthKey,
+    prevLabel
+  );
+
+  const deltaCents =
+    toCents(currentMonth.totalExpected) - toCents(previousCycle.totalExpected);
+  const prevCents = toCents(previousCycle.totalExpected);
+  const deltaPercent =
+    prevCents > 0 ? Math.round((deltaCents / prevCents) * 1000) / 10 : null;
+
+  return {
+    currency,
+    activePortfolioCount: activePortfolios.length,
+    currentMonth,
+    previousCycle,
+    deltaAmount: fromCents(deltaCents),
+    deltaPercent,
+  };
+}
+
+export type EmailRegistrationState =
+  | 'empty'
+  | 'invalid'
+  | 'registered'
+  | 'invited'
+  | 'unregistered';
+
+export interface EmailRegistrationStatus {
+  state: EmailRegistrationState;
+  normalizedEmail: string;
+  registeredAccount: RegisteredAccount | null;
+  pendingInvite: ReferralInvite | null;
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isValidEmailAddress(email: string): boolean {
+  const normalized = normalizeEmail(email);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+}
+
+export function getEmailRegistrationStatus(
+  email: string,
+  registeredAccounts: RegisteredAccount[] = [],
+  referralInvites: ReferralInvite[] = []
+): EmailRegistrationStatus {
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) {
+    return {
+      state: 'empty',
+      normalizedEmail,
+      registeredAccount: null,
+      pendingInvite: null,
+    };
+  }
+
+  if (!isValidEmailAddress(normalizedEmail)) {
+    return {
+      state: 'invalid',
+      normalizedEmail,
+      registeredAccount: null,
+      pendingInvite: null,
+    };
+  }
+
+  const registeredAccount =
+    registeredAccounts.find(
+      (acct) => normalizeEmail(acct.email) === normalizedEmail
+    ) ?? null;
+
+  if (registeredAccount) {
+    return {
+      state: 'registered',
+      normalizedEmail,
+      registeredAccount,
+      pendingInvite: null,
+    };
+  }
+
+  const pendingInvite =
+    referralInvites.find(
+      (inv) =>
+        inv.status === 'pending' && normalizeEmail(inv.email) === normalizedEmail
+    ) ?? null;
+
+  return {
+    state: pendingInvite ? 'invited' : 'unregistered',
+    normalizedEmail,
+    registeredAccount: null,
+    pendingInvite,
+  };
+}
+
 
 

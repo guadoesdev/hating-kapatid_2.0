@@ -3,32 +3,51 @@ import {
   advanceBillingCycleLabel,
   advanceDateByFrequency,
   buildNextCycleTitle,
+  calculateCycleOverview,
   calculatePortfolioLedger,
   formatCurrency,
   formatPortfolioFrequency,
+  getBillDueStatus,
   getDefaultNearingDeadlinePortfolio,
   getPortfolioEarliestDueDate,
   getPortfolioEarliestUpcomingDueDate,
   shouldAutoRetirePreviousCycle,
   sortPortfoliosByNearingDeadline,
+  type BillDueStatus,
 } from '../../shared/ledger';
 import type {
   AgentActionLog,
+  AppDatabase,
   ExpenseCategory,
   Portfolio,
+  ReferralInvite,
+  RegisteredAccount,
   SiblingMember,
   Submission,
 } from '../../shared/types';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  EditPortfolioModal,
+  type EditPortfolioPayload,
+} from './EditPortfolioModal';
 
 interface PortfoliosPanelProps {
   portfolios: Portfolio[];
   activePortfolio: Portfolio;
   submissions: Submission[];
   actionLogs: AgentActionLog[];
+  registeredAccounts: RegisteredAccount[];
+  referralInvites: ReferralInvite[];
   actingSibling: SiblingMember;
+  workspaceConnected: boolean;
+  onDbUpdate: (db: AppDatabase) => void;
+  onOpenRegisterModal: (prefill: { code?: string; email?: string }) => void;
   onSelectPortfolio: (id: string) => void;
   onOpenNewBillModal: () => void;
+  onEditPortfolio: (
+    portfolioId: string,
+    payload: EditPortfolioPayload
+  ) => Promise<void>;
   onToggleBillReminders: (billId: string, enabled: boolean) => Promise<void>;
   onRetirePortfolio: (portfolioId: string) => Promise<void>;
   onGenerateNextCycle: (portfolioId: string) => Promise<{
@@ -48,20 +67,48 @@ const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   other: 'Household',
 };
 
+const DUE_STATUS_BADGES: Record<
+  BillDueStatus,
+  { label: string; className: string }
+> = {
+  paid: {
+    label: 'Paid',
+    className:
+      'border border-green-200 bg-green-50 text-green-800',
+  },
+  upcoming: {
+    label: 'Upcoming',
+    className:
+      'border border-amber-200 bg-amber-50 text-amber-800',
+  },
+  overdue: {
+    label: 'Overdue',
+    className:
+      'border border-red-200 bg-red-50 text-red-800',
+  },
+};
+
 export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
   portfolios,
   activePortfolio,
   submissions,
   actionLogs,
+  registeredAccounts,
+  referralInvites,
   actingSibling,
+  workspaceConnected,
+  onDbUpdate,
+  onOpenRegisterModal,
   onSelectPortfolio,
   onOpenNewBillModal,
+  onEditPortfolio,
   onToggleBillReminders,
   onRetirePortfolio,
   onGenerateNextCycle,
   onNavigateToChat,
   onNavigateToLedger,
 }) => {
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [retireDialogOpen, setRetireDialogOpen] = useState(false);
   const [retiring, setRetiring] = useState(false);
   const [nextCycleDialogOpen, setNextCycleDialogOpen] = useState(false);
@@ -90,6 +137,19 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
     activePortfolio,
     submissions,
     actionLogs
+  );
+
+  const cycleOverview = calculateCycleOverview(portfolios, submissions);
+  const maxCycleTotal = Math.max(
+    cycleOverview.currentMonth.totalExpected,
+    cycleOverview.previousCycle.totalExpected,
+    1
+  );
+  const currentBarPct = Math.round(
+    (cycleOverview.currentMonth.totalExpected / maxCycleTotal) * 100
+  );
+  const previousBarPct = Math.round(
+    (cycleOverview.previousCycle.totalExpected / maxCycleTotal) * 100
   );
 
   const willAutoRetirePrevious = shouldAutoRetirePreviousCycle(
@@ -160,6 +220,16 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
     }
   };
 
+  const handleSaveEditPortfolio = async (
+    portfolioId: string,
+    payload: EditPortfolioPayload
+  ) => {
+    setActionError(null);
+    setActionNotice(null);
+    await onEditPortfolio(portfolioId, payload);
+    setActionNotice(`Updated portfolio "${payload.title}".`);
+  };
+
   return (
     <div className="h-full overflow-y-auto px-5 py-6 lg:px-8">
       {/* Portfolios Hub Header */}
@@ -187,6 +257,157 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
           New Bill
         </button>
       </div>
+
+      {/* Cycle Overview across all active portfolios */}
+      <section
+        aria-label="Cycle Overview"
+        data-testid="cycle-overview-card"
+        className="mt-5 rounded-xl border border-slate-200 bg-white p-5"
+      >
+        <div className="flex flex-col gap-1 border-b border-slate-100 pb-3.5 sm:flex-row sm:items-baseline sm:justify-between">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            Cycle Overview
+          </h2>
+          <p className="text-xs text-slate-500">
+            Total household spending across {cycleOverview.activePortfolioCount} active{' '}
+            {cycleOverview.activePortfolioCount === 1 ? 'portfolio' : 'portfolios'} ·{' '}
+            {cycleOverview.currentMonth.label} vs {cycleOverview.previousCycle.label}
+          </p>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-3">
+          {/* Current Month */}
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">
+                Current Month ({cycleOverview.currentMonth.label})
+              </span>
+              <span className="font-mono text-xs text-slate-500 tabular-nums">
+                {cycleOverview.currentMonth.billCount}{' '}
+                {cycleOverview.currentMonth.billCount === 1 ? 'bill' : 'bills'}
+              </span>
+            </div>
+            <div
+              data-testid="cycle-current-total"
+              className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums"
+            >
+              {formatCurrency(
+                cycleOverview.currentMonth.totalExpected,
+                cycleOverview.currency
+              )}
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-teal-700 transition-all duration-200"
+                style={{ width: `${currentBarPct}%` }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-slate-600">
+              <span className="font-mono font-medium text-green-700 tabular-nums">
+                {formatCurrency(
+                  cycleOverview.currentMonth.totalApproved,
+                  cycleOverview.currency
+                )}
+              </span>{' '}
+              approved paid
+              <span aria-hidden="true"> · </span>
+              <span className="font-mono tabular-nums">
+                {formatCurrency(
+                  cycleOverview.currentMonth.totalRemaining,
+                  cycleOverview.currency
+                )}
+              </span>{' '}
+              remaining
+            </p>
+          </div>
+
+          {/* Previous Cycle */}
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">
+                Previous Cycle ({cycleOverview.previousCycle.label})
+              </span>
+              <span className="font-mono text-xs text-slate-500 tabular-nums">
+                {cycleOverview.previousCycle.billCount}{' '}
+                {cycleOverview.previousCycle.billCount === 1 ? 'bill' : 'bills'}
+              </span>
+            </div>
+            <div
+              data-testid="cycle-previous-total"
+              className="mt-1 font-mono text-xl font-bold text-slate-700 tabular-nums"
+            >
+              {formatCurrency(
+                cycleOverview.previousCycle.totalExpected,
+                cycleOverview.currency
+              )}
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-slate-400 transition-all duration-200"
+                style={{ width: `${previousBarPct}%` }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-slate-600">
+              <span className="font-mono font-medium text-green-700 tabular-nums">
+                {formatCurrency(
+                  cycleOverview.previousCycle.totalApproved,
+                  cycleOverview.currency
+                )}
+              </span>{' '}
+              approved paid
+              <span aria-hidden="true"> · </span>
+              <span className="font-mono tabular-nums">
+                {formatCurrency(
+                  cycleOverview.previousCycle.totalRemaining,
+                  cycleOverview.currency
+                )}
+              </span>{' '}
+              remaining
+            </p>
+          </div>
+
+          {/* Period Delta */}
+          <div className="border-t border-slate-100 pt-4 md:border-t-0 md:border-l md:pl-6 md:pt-0">
+            <div className="text-xs font-medium text-slate-500">
+              Spending Change vs Previous Cycle
+            </div>
+            <div
+              data-testid="cycle-delta-total"
+              className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                cycleOverview.deltaAmount > 0
+                  ? 'text-amber-700'
+                  : cycleOverview.deltaAmount < 0
+                  ? 'text-green-700'
+                  : 'text-slate-700'
+              }`}
+            >
+              {cycleOverview.deltaAmount > 0 ? '+' : cycleOverview.deltaAmount < 0 ? '-' : ''}
+              {formatCurrency(
+                Math.abs(cycleOverview.deltaAmount),
+                cycleOverview.currency
+              )}
+            </div>
+            <p className="mt-2 text-xs text-slate-600">
+              {cycleOverview.deltaPercent === null ? (
+                <span>No bills logged in {cycleOverview.previousCycle.label}</span>
+              ) : (
+                <>
+                  <span className="font-mono font-medium tabular-nums">
+                    {cycleOverview.deltaPercent > 0 ? '+' : ''}
+                    {cycleOverview.deltaPercent}%
+                  </span>{' '}
+                  {cycleOverview.deltaAmount > 0
+                    ? 'higher than'
+                    : cycleOverview.deltaAmount < 0
+                    ? 'lower than'
+                    : 'equal to'}{' '}
+                  {cycleOverview.previousCycle.label}
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* Single Portfolio Dropdown Filter */}
       <section
@@ -370,6 +591,22 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
                 <button
                   type="button"
                   disabled={!isCreator}
+                  onClick={() => {
+                    setActionError(null);
+                    setEditDialogOpen(true);
+                  }}
+                  title={
+                    isCreator
+                      ? 'Edit portfolio details, schedule, and sibling roster'
+                      : 'Only the Portfolio Creator can edit this portfolio'
+                  }
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 whitespace-nowrap shrink-0"
+                >
+                  Edit Portfolio
+                </button>
+                <button
+                  type="button"
+                  disabled={!isCreator}
                   onClick={onOpenNewBillModal}
                   title={
                     isCreator
@@ -482,6 +719,8 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
                 const summary = activeLedger.billSummaries.find(
                   (bs) => bs.billId === bill.id
                 );
+                const dueStatus = getBillDueStatus(bill, summary);
+                const dueBadge = DUE_STATUS_BADGES[dueStatus];
                 return (
                   <article
                     key={bill.id}
@@ -494,6 +733,13 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
                           <h4 className="text-sm font-semibold text-slate-900">
                             {bill.title}
                           </h4>
+                          <span
+                            data-testid={`bill-due-status-${bill.id}`}
+                            data-status={dueStatus}
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap shrink-0 ${dueBadge.className}`}
+                          >
+                            {dueBadge.label}
+                          </span>
                           <span className="text-xs text-slate-500">
                             · {CATEGORY_LABELS[bill.category]}
                           </span>
@@ -644,6 +890,19 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
           setActionError(null);
           setNextCycleDialogOpen(false);
         }}
+      />
+
+      <EditPortfolioModal
+        open={editDialogOpen}
+        portfolio={activePortfolio}
+        actingSiblingId={actingSibling.id}
+        registeredAccounts={registeredAccounts}
+        referralInvites={referralInvites}
+        workspaceConnected={workspaceConnected}
+        onDbUpdate={onDbUpdate}
+        onOpenRegisterModal={onOpenRegisterModal}
+        onClose={() => setEditDialogOpen(false)}
+        onSave={handleSaveEditPortfolio}
       />
     </div>
   );

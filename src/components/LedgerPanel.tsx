@@ -8,9 +8,12 @@ import {
 } from '../../shared/ledger';
 import type {
   AgentActionLog,
+  AppDatabase,
   Bill,
   ExpenseCategory,
   Portfolio,
+  ReferralInvite,
+  RegisteredAccount,
   SiblingMember,
   SplitMode,
   Submission,
@@ -18,13 +21,18 @@ import type {
 } from '../../shared/types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CreateBillModal } from './CreateBillModal';
+import { EmailRegistrationControl } from './EmailRegistrationControl';
 
 interface LedgerPanelProps {
   portfolio: Portfolio;
   submissions: Submission[];
   actionLogs: AgentActionLog[];
+  registeredAccounts: RegisteredAccount[];
+  referralInvites: ReferralInvite[];
   actingSibling: SiblingMember;
   workspaceConnected: boolean;
+  onDbUpdate: (db: AppDatabase) => void;
+  onOpenRegisterModal: (prefill: { code?: string; email?: string }) => void;
   onReviewSubmission: (
     submissionId: string,
     payload: {
@@ -59,8 +67,12 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
   portfolio,
   submissions,
   actionLogs,
+  registeredAccounts,
+  referralInvites,
   actingSibling,
   workspaceConnected,
+  onDbUpdate,
+  onOpenRegisterModal,
   onReviewSubmission,
   onManualNudge,
   onToggleDailyReminders,
@@ -397,47 +409,64 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
         {showAddSibling && isCreator && !isRetired && (
           <form
             onSubmit={handleAddSiblingSubmit}
-            className="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-5"
+            className="mb-4 space-y-2 rounded-xl border border-slate-200 bg-white p-4"
           >
-            <input
-              type="text"
-              placeholder="Full name"
-              value={newSibName}
-              onChange={(e) => setNewSibName(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              required
-            />
-            <input
-              type="text"
-              placeholder="Nickname (e.g. Ate)"
-              value={newSibNick}
-              onChange={(e) => setNewSibNick(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
-            <input
-              type="email"
-              placeholder="Email (optional)"
-              value={newSibEmail}
-              onChange={(e) => setNewSibEmail(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
-            {hasCustomSplitBill && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
               <input
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder="Custom share"
-                value={newSibShare}
-                onChange={(e) => setNewSibShare(e.target.value)}
+                type="text"
+                placeholder="Full name"
+                value={newSibName}
+                onChange={(e) => setNewSibName(e.target.value)}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                required
+              />
+              <input
+                type="text"
+                placeholder="Nickname (e.g. Ate)"
+                value={newSibNick}
+                onChange={(e) => setNewSibNick(e.target.value)}
                 className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
               />
-            )}
-            <button
-              type="submit"
-              className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800"
-            >
-              Add to Roster
-            </button>
+              <input
+                type="email"
+                placeholder="Email (optional)"
+                aria-label="New sibling email"
+                value={newSibEmail}
+                onChange={(e) => setNewSibEmail(e.target.value)}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+              {hasCustomSplitBill && (
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="Custom share"
+                  value={newSibShare}
+                  onChange={(e) => setNewSibShare(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              )}
+              <button
+                type="submit"
+                className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+              >
+                Add to Roster
+              </button>
+            </div>
+            <EmailRegistrationControl
+              email={newSibEmail}
+              recipientName={newSibNick || newSibName}
+              portfolioId={portfolio.id}
+              actingSiblingId={actingSibling.id}
+              isCreator={isCreator}
+              isRetired={isRetired}
+              registeredAccounts={registeredAccounts}
+              referralInvites={referralInvites}
+              workspaceConnected={workspaceConnected}
+              onDbUpdate={onDbUpdate}
+              onOpenRegisterModal={onOpenRegisterModal}
+              testIdPrefix="add-sibling-email"
+            />
           </form>
         )}
 
