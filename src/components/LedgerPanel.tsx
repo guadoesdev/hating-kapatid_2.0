@@ -8,12 +8,16 @@ import {
 } from '../../shared/ledger';
 import type {
   AgentActionLog,
+  Bill,
+  ExpenseCategory,
   Portfolio,
   SiblingMember,
+  SplitMode,
   Submission,
   SubmissionStatus,
 } from '../../shared/types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { CreateBillModal } from './CreateBillModal';
 
 interface LedgerPanelProps {
   portfolio: Portfolio;
@@ -39,6 +43,16 @@ interface LedgerPanelProps {
     email: string;
     customShareAmount?: number;
   }) => Promise<void>;
+  onCreateBill: (payload: {
+    title: string;
+    category: ExpenseCategory;
+    dueDate: string;
+    splitMode: SplitMode;
+    totalExpectedAmount: number;
+    customShares?: Record<string, number>;
+    paymentInstructions: string;
+    dailyRemindersEnabled: boolean;
+  }) => Promise<Bill | undefined>;
 }
 
 export const LedgerPanel: React.FC<LedgerPanelProps> = ({
@@ -51,6 +65,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
   onManualNudge,
   onToggleDailyReminders,
   onAddSibling,
+  onCreateBill,
 }) => {
   const [filter, setFilter] = useState<SubmissionFilterTab>('all');
   const [selectedBillId, setSelectedBillId] = useState<string>('');
@@ -63,6 +78,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
   const [editAmount, setEditAmount] = useState('');
   const [editRef, setEditRef] = useState('');
   const [editBillId, setEditBillId] = useState('');
+  const [createBillOpen, setCreateBillOpen] = useState(false);
 
   // Reject modal state
   const [rejectTarget, setRejectTarget] = useState<Submission | null>(null);
@@ -735,29 +751,34 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
               Verify the target bill, amount, and reference number before approving.
             </p>
             <div className="mt-4 space-y-3">
-              {portfolio.bills.length > 0 && (
-                <div>
-                  <label
-                    htmlFor="edit-bill-select"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    Assigned Bill
-                  </label>
-                  <select
-                    id="edit-bill-select"
-                    value={editBillId}
-                    onChange={(e) => setEditBillId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-                  >
-                    <option value="">Unassigned</option>
-                    {portfolio.bills.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+              <div>
+                <label
+                  htmlFor="edit-bill-select"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Assigned Bill
+                </label>
+                <select
+                  id="edit-bill-select"
+                  value={editBillId}
+                  onChange={(e) => {
+                    if (e.target.value === '__add_new_bill__') {
+                      setCreateBillOpen(true);
+                      return;
+                    }
+                    setEditBillId(e.target.value);
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">Unassigned</option>
+                  {portfolio.bills.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.title}
+                    </option>
+                  ))}
+                  <option value="__add_new_bill__">+ Add new bill...</option>
+                </select>
+              </div>
 
               <div>
                 <label
@@ -893,6 +914,18 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
         busy={nudging}
         onConfirm={() => void handleConfirmNudge()}
         onCancel={() => setNudgeModalOpen(false)}
+      />
+
+      <CreateBillModal
+        open={createBillOpen}
+        portfolio={portfolio}
+        onClose={() => setCreateBillOpen(false)}
+        onCreate={async (payload) => {
+          const created = await onCreateBill(payload);
+          if (created) {
+            setEditBillId(created.id);
+          }
+        }}
       />
     </div>
   );

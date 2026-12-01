@@ -18,7 +18,7 @@ interface CreateBillModalProps {
     customShares?: Record<string, number>;
     paymentInstructions: string;
     dailyRemindersEnabled: boolean;
-  }) => Promise<void>;
+  }) => Promise<unknown>;
 }
 
 export const CreateBillModal: React.FC<CreateBillModalProps> = ({
@@ -99,7 +99,7 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-bill-title"

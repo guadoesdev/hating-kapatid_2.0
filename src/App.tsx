@@ -150,12 +150,13 @@ export default function App() {
   const handleCreateBill = async (
     payload: Omit<Parameters<typeof createBillInPortfolio>[1], 'actingSiblingId'>
   ) => {
-    if (!activePortfolio) return;
+    if (!activePortfolio) return undefined;
     const res = await createBillInPortfolio(activePortfolio.id, {
       actingSiblingId: activePortfolio.creatorId,
       ...payload,
     });
     setDb(res.db);
+    return res.bill;
   };
 
   const handleToggleBillReminders = async (billId: string, enabled: boolean) => {
@@ -380,6 +381,7 @@ export default function App() {
                 onManualNudge={handleManualNudge}
                 onToggleDailyReminders={handleToggleDailyReminders}
                 onAddSibling={handleAddSibling}
+                onCreateBill={handleCreateBill}
               />
             )}
 
