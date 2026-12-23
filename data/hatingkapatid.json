@@ -155,6 +155,38 @@
   ],
   "submissions": [
     {
+      "id": "sub-1798023430901",
+      "portfolioId": "port-nov-household",
+      "siblingId": "sib-mara",
+      "siblingName": "Ate Mara",
+      "messageId": "msg-1798023426336",
+      "status": "FLAGGED",
+      "proofImageUrl": "/api/uploads/proof-1798023426335-dct6au.jpg",
+      "proofText": "(Uploaded receipt screenshot)",
+      "extracted": {
+        "amount": 15000,
+        "currency": "PHP",
+        "payerName": "MARIA GUADALUPE G.",
+        "paidAt": "28 Nov 2026, 14:30",
+        "referenceNumber": "BC550000040657821395",
+        "paymentChannel": "MariBank",
+        "matchedBillId": null,
+        "confidenceScore": 0.99,
+        "clarityNotes": "Clear MariBank transaction receipt for PHP 15,000.00; amount does not match a specific bill in the ledger."
+      },
+      "emailCheck": {
+        "emailConnected": false,
+        "checked": false,
+        "matched": false,
+        "checkedAt": "2026-12-23T10:57:10.901Z",
+        "summaryNote": "Creator Gmail not connected; validated from chat proof and rules."
+      },
+      "flagReasons": [
+        "Could not match this payment to a specific bill in the portfolio. Creator can assign the bill during review."
+      ],
+      "createdAt": "2026-12-23T10:57:10.901Z"
+    },
+    {
       "id": "sub-meralco-mara",
       "portfolioId": "port-nov-household",
       "billId": "bill-meralco",
@@ -456,6 +488,29 @@
       "senderRole": "system",
       "text": "Portfolio created: Outing 2027 (Dec 2026). Add bills on the Portfolio page, then drop payment screenshots, confirmations, or balance questions here.",
       "createdAt": "2026-11-30T07:11:20.814Z"
+    },
+    {
+      "id": "msg-1798023426336",
+      "portfolioId": "port-nov-household",
+      "senderId": "sib-mara",
+      "senderName": "Ate Mara",
+      "senderRole": "creator",
+      "text": "",
+      "imageUrl": "/api/uploads/proof-1798023426335-dct6au.jpg",
+      "createdAt": "2026-12-23T10:57:06.336Z",
+      "intent": "payment_proof",
+      "submissionId": "sub-1798023430901"
+    },
+    {
+      "id": "msg-1798023430902-verify",
+      "portfolioId": "port-nov-household",
+      "senderId": "agent",
+      "senderName": "HatingKapatid Agent",
+      "senderRole": "agent",
+      "cardType": "verification",
+      "submissionId": "sub-1798023430901",
+      "text": "Flagged for Review (Unassigned bill): ₱15,000.00 from Ate Mara (MariBank, Ref: BC550000040657821395). Reason: Could not match this payment to a specific bill in the portfolio. Creator can assign the bill during review. Email cross-check: inbox not connected.",
+      "createdAt": "2026-12-23T10:57:10.902Z"
     }
   ],
   "knowledgeDocs": [
@@ -493,5 +548,7 @@
       "createdAt": "2026-11-27T09:10:49.330Z"
     }
   ],
-  "actionLogs": []
+  "actionLogs": [],
+  "registeredAccounts": [],
+  "referralInvites": []
 }
