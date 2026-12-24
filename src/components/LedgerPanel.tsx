@@ -611,7 +611,12 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                 >
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                     <div className="flex flex-1 gap-4">
-                      {sub.proofImageUrl && (
+                      {sub.proofImageUrl?.endsWith('.pdf') && (
+                        <a href={sub.proofImageUrl} target="_blank" rel="noreferrer" className="shrink-0 text-xs underline">
+                          Open PDF proof
+                        </a>
+                      )}
+                      {sub.proofImageUrl && !sub.proofImageUrl.endsWith('.pdf') && (
                         <img
                           src={sub.proofImageUrl}
                           alt={`Proof from ${sub.siblingName}`}

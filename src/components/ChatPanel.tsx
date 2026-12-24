@@ -55,12 +55,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     setLocalError(null);
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setLocalError('Please select a PNG, JPEG, or WebP receipt screenshot.');
+    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
+      setLocalError('Please select a PNG, JPEG, WebP receipt screenshot or a PDF.');
       return;
     }
     if (file.size > 6 * 1024 * 1024) {
-      setLocalError('Image file must be under 6 MB.');
+      setLocalError('File must be under 6 MB.');
       return;
     }
     const reader = new FileReader();
@@ -370,7 +370,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                     </p>
                   )}
 
-                  {msg.imageUrl && (
+                  {msg.imageUrl?.endsWith('.pdf') && (
+                    <a
+                      href={msg.imageUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-2.5 block text-xs underline"
+                    >
+                      Open PDF receipt
+                    </a>
+                  )}
+
+                  {msg.imageUrl && !msg.imageUrl.endsWith('.pdf') && (
                     <div className="mt-2.5">
                       <button
                         type="button"
@@ -460,11 +471,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           {imageBase64 && (
             <div className="mb-3 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
               <div className="flex items-center gap-3">
-                <img
-                  src={imageBase64}
-                  alt="Selected receipt preview"
-                  className="h-10 w-10 rounded border border-slate-200 object-cover"
-                />
+                {!imageBase64.startsWith('data:application/pdf') && (
+                  <img
+                    src={imageBase64}
+                    alt="Selected receipt preview"
+                    className="h-10 w-10 rounded border border-slate-200 object-cover"
+                  />
+                )}
                 <span className="text-xs font-medium text-slate-700">
                   {imageName || 'Receipt screenshot attached'}
                 </span>
@@ -487,7 +500,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf"
               onChange={handleFileChange}
               className="hidden"
               id="proof-screenshot-input"

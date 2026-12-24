@@ -610,17 +610,18 @@ export function saveDb(db: AppDatabase): void {
 
 export function saveUploadedImage(base64DataUrl: string, prefix = 'proof'): string {
   ensureDirs();
-  const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(
+  const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(
     base64DataUrl.trim()
   );
   if (!match) {
-    throw new Error('Invalid image format. Please upload a PNG, JPEG, or WebP image.');
+    throw new Error('Invalid file format. Please upload a PNG, JPEG, WebP image or a PDF.');
   }
   const mime = match[1];
-  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const ext =
+    mime === 'application/pdf' ? 'pdf' : mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
   const buffer = Buffer.from(match[2], 'base64');
   if (buffer.byteLength > 8 * 1024 * 1024) {
-    throw new Error('Image exceeds the 8MB upload limit.');
+    throw new Error('File exceeds the 8MB upload limit.');
   }
   const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '');
   const filename = `${safePrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
@@ -643,7 +644,9 @@ export function readUploadedImageAsBase64(imageUrl: string): {
   if (!fs.existsSync(targetPath)) return null;
   const ext = path.extname(filename).toLowerCase();
   const mimeType =
-    ext === '.png'
+    ext === '.pdf'
+      ? 'application/pdf'
+      : ext === '.png'
       ? 'image/png'
       : ext === '.webp'
       ? 'image/webp'
