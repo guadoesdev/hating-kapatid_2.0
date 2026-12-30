@@ -1,12 +1,6 @@
-import { initializeApp, getApps } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  type User,
-} from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { createClient, type Session, type User } from '@supabase/supabase-js';
+
+export type { User };
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -14,52 +8,102 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
 ];
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+const WANTS_WORKSPACE = 'hk_connect_workspace';
+// Kept in memory only, so it is gone after a page reload.
+let cachedAccessToken: string | null = null;
 
-const provider = new GoogleAuthProvider();
-for (const scope of WORKSPACE_SCOPES) {
-  provider.addScope(scope);
+// Both values are public by design. Never put the secret key here.
+const supabase = createClient(
+  'https://tyjrksucwqesadsaigql.supabase.co',
+  'sb_publishable_tCnABZiyNz7znYc11fRztw_ld8oeqmy',
+  {
+    auth: {
+      flowType: 'pkce',
+      storage: {
+        getItem: (key) => localStorage.getItem(key),
+        removeItem: (key) => localStorage.removeItem(key),
+        // Do not persist Google's Gmail/Calendar tokens in the browser.
+        setItem: (key, value) =>
+          localStorage.setItem(
+            key,
+            value.replace(/"provider_(refresh_)?token":"(\\.|[^"\\])*",?/g, '').replace(/,}/g, '}')
+          ),
+      },
+    },
+  }
+);
+
+const listeners = new Set<(session: Session | null) => void>();
+let current: Session | null | undefined;
+supabase.auth.onAuthStateChange((_event, session) => {
+  if (session?.provider_token && sessionStorage.getItem(WANTS_WORKSPACE)) {
+    cachedAccessToken = session.provider_token;
+    sessionStorage.removeItem(WANTS_WORKSPACE);
+  }
+  if (!session) cachedAccessToken = null;
+  current = session;
+  // Deferred: calling Supabase from inside this callback can deadlock.
+  setTimeout(() => listeners.forEach((listener) => listener(session)), 0);
+});
+
+function subscribe(listener: (session: Session | null) => void) {
+  listeners.add(listener);
+  if (current !== undefined) listener(current);
+  return () => void listeners.delete(listener);
 }
 
-let isSigningIn = false;
-// Strictly in-memory token cache (never stored in localStorage or sessionStorage)
-let cachedAccessToken: string | null = null;
+// Attach the Supabase access token to every call to our own API.
+const nativeFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  if (typeof input !== 'string' || !input.startsWith('/api/')) return nativeFetch(input, init);
+  const { data } = await supabase.auth.getSession();
+  if (!data.session) return nativeFetch(input, init);
+  const headers = new Headers(init?.headers);
+  headers.set('Authorization', `Bearer ${data.session.access_token}`);
+  return nativeFetch(input, { ...init, headers });
+};
+
+async function redirectToGoogle(scopes?: string) {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin + window.location.pathname + window.location.search,
+      scopes,
+      queryParams: { prompt: 'select_account consent' },
+    },
+  });
+  if (error) throw error;
+}
+
+/** Signs in to the app only; Gmail and Calendar access is requested separately in Connectors. */
+export async function signInWithGoogle(): Promise<void> {
+  sessionStorage.removeItem(WANTS_WORKSPACE);
+  await redirectToGoogle();
+}
+
+export async function signInWithGoogleWorkspace(): Promise<void> {
+  sessionStorage.setItem(WANTS_WORKSPACE, '1');
+  await redirectToGoogle(WORKSPACE_SCOPES.join(' '));
+}
+
+export function startSession(onReady: () => void, onSignedOut: (error?: string) => void) {
+  const redirectError = new URLSearchParams(window.location.search).get('error_description');
+  return subscribe(async (session) => {
+    if (!session) return onSignedOut(redirectError ?? undefined);
+    const res = await fetch('/api/session', { method: 'POST' });
+    if (res.ok) return onReady();
+    const data = await res.json().catch(() => ({}));
+    onSignedOut(data.error ?? `Sign-in check failed (${res.status}).`);
+  });
+}
 
 export function initWorkspaceAuth(
   onSignedIn: (user: User, accessToken: string | null) => void,
   onSignedOut: () => void
 ) {
-  return onAuthStateChanged(auth, (user) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onSignedIn(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        onSignedIn(user, null);
-      }
-    } else {
-      cachedAccessToken = null;
-      onSignedOut();
-    }
-  });
-}
-
-export async function signInWithGoogleWorkspace(): Promise<{
-  user: User;
-  accessToken: string;
-}> {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Google sign-in completed, but no Workspace access token was returned.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
-  }
+  return subscribe((session) =>
+    session ? onSignedIn(session.user, cachedAccessToken) : onSignedOut()
+  );
 }
 
 export function getWorkspaceAccessToken(): string | null {
@@ -68,5 +112,5 @@ export function getWorkspaceAccessToken(): string | null {
 
 export async function signOutWorkspace(): Promise<void> {
   cachedAccessToken = null;
-  await auth.signOut();
+  await supabase.auth.signOut();
 }

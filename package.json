@@ -14,11 +14,11 @@
   "dependencies": {
     "@google/genai": "^3.6.1",
     "@llamaindex/liteparse": "2.22.0",
+    "@supabase/supabase-js": "^2.121.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
-    "firebase": "^13.4.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",

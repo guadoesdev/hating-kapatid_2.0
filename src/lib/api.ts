@@ -22,7 +22,7 @@ function buildHeaders(includeJson = true): HeadersInit {
   }
   const token = getWorkspaceAccessToken();
   if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+    headers['X-Google-Access-Token'] = token;
   }
   return headers;
 }

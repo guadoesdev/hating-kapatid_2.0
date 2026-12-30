@@ -224,7 +224,7 @@ export async function runDailyReminderCron(
   workspaceAccessToken?: string | null,
   sendEmails = false
 ): Promise<NudgeExecutionSummary> {
-  const db = loadDb();
+  const db = await loadDb();
   const nowMs = Date.now();
   const { cyclesGenerated } = processDueRecurringPortfolios(db, nowMs);
 
@@ -260,7 +260,7 @@ export async function runDailyReminderCron(
   }
 
   db.lastCronRunAt = new Date(nowMs).toISOString();
-  saveDb(db);
+  await saveDb(db);
 
   return {
     portfoliosChecked,
@@ -274,23 +274,25 @@ export async function runDailyReminderCron(
 
 export function startDailyReminderScheduler(): NodeJS.Timeout {
   // Run immediate catch-up for any recurring portfolios whose scheduled cycle date arrived
+  void (async () => {
   try {
-    const startupDb = loadDb();
+    const startupDb = await loadDb();
     const { cyclesGenerated } = processDueRecurringPortfolios(startupDb);
     if (cyclesGenerated > 0) {
-      saveDb(startupDb);
+      await saveDb(startupDb);
     }
   } catch (err) {
     console.error('Startup recurring cycle check error:', err);
   }
+  })();
 
   // Check once per hour for due recurring cycles, and at local 9 AM for daily reminders
-  return setInterval(() => {
+  return setInterval(async () => {
     const now = new Date();
-    const db = loadDb();
+    const db = await loadDb();
     const { cyclesGenerated } = processDueRecurringPortfolios(db, now.getTime());
     if (cyclesGenerated > 0) {
-      saveDb(db);
+      await saveDb(db);
     }
 
     if (now.getHours() !== 9) return;

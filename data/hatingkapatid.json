@@ -160,7 +160,7 @@
       "siblingId": "sib-mara",
       "siblingName": "Ate Mara",
       "messageId": "msg-1798023426336",
-      "status": "FLAGGED",
+      "status": "REJECTED",
       "proofImageUrl": "/api/uploads/proof-1798023426335-dct6au.jpg",
       "proofText": "(Uploaded receipt screenshot)",
       "extracted": {
@@ -184,7 +184,10 @@
       "flagReasons": [
         "Could not match this payment to a specific bill in the portfolio. Creator can assign the bill during review."
       ],
-      "createdAt": "2026-12-23T10:57:10.901Z"
+      "createdAt": "2026-12-23T10:57:10.901Z",
+      "rejectionReason": "sxasda",
+      "reviewedBy": "Ate Mara",
+      "reviewedAt": "2026-12-24T05:27:58.854Z"
     },
     {
       "id": "sub-meralco-mara",
@@ -228,7 +231,7 @@
       "siblingId": "sib-paolo",
       "siblingName": "Kuya Paolo",
       "messageId": "msg-103",
-      "status": "PENDING_APPROVAL",
+      "status": "APPROVED",
       "proofText": "Sent ₱2,100 for Meralco via GCash just now! Ref #9024188123",
       "extracted": {
         "amount": 2100,
@@ -249,7 +252,10 @@
         "summaryNote": "Connect Gmail in Connectors to cross-check future digital proofs."
       },
       "flagReasons": [],
-      "createdAt": "2026-11-30T04:10:49.330Z"
+      "createdAt": "2026-11-30T04:10:49.330Z",
+      "approvedAmount": 2100,
+      "reviewedBy": "Ate Mara",
+      "reviewedAt": "2026-12-24T05:28:03.941Z"
     },
     {
       "id": "sub-pldt-bea-flagged",
@@ -259,7 +265,7 @@
       "siblingId": "sib-bea",
       "siblingName": "Bunso Bea",
       "messageId": "msg-202",
-      "status": "FLAGGED",
+      "status": "APPROVED",
       "proofText": "Transferred 800 earlier for PLDT wifi, di ko mahanap ref number",
       "extracted": {
         "amount": 800,
@@ -282,7 +288,10 @@
       "flagReasons": [
         "No reference number detected on digital payment proof."
       ],
-      "createdAt": "2026-11-30T01:10:49.330Z"
+      "createdAt": "2026-11-30T01:10:49.330Z",
+      "approvedAmount": 800,
+      "reviewedBy": "Ate Mara",
+      "reviewedAt": "2026-12-24T05:28:06.610Z"
     },
     {
       "id": "sub-water-mara",
@@ -511,6 +520,38 @@
       "submissionId": "sub-1798023430901",
       "text": "Flagged for Review (Unassigned bill): ₱15,000.00 from Ate Mara (MariBank, Ref: BC550000040657821395). Reason: Could not match this payment to a specific bill in the portfolio. Creator can assign the bill during review. Email cross-check: inbox not connected.",
       "createdAt": "2026-12-23T10:57:10.902Z"
+    },
+    {
+      "id": "msg-1798090078854-reject",
+      "portfolioId": "port-nov-household",
+      "senderId": "system",
+      "senderName": "Ate Mara",
+      "senderRole": "system",
+      "submissionId": "sub-1798023430901",
+      "text": "Creator Ate Mara rejected Ate Mara's submission (₱15,000.00): sxasda",
+      "createdAt": "2026-12-24T05:27:58.902Z"
+    },
+    {
+      "id": "msg-1798090083941-approve",
+      "portfolioId": "port-nov-household",
+      "billId": "bill-meralco",
+      "senderId": "system",
+      "senderName": "Ate Mara",
+      "senderRole": "system",
+      "submissionId": "sub-meralco-paolo",
+      "text": "Creator Ate Mara approved Kuya Paolo's payment of ₱2,100.00 for Meralco Electricity.",
+      "createdAt": "2026-12-24T05:28:03.941Z"
+    },
+    {
+      "id": "msg-1798090086610-approve",
+      "portfolioId": "port-nov-household",
+      "billId": "bill-pldt",
+      "senderId": "system",
+      "senderName": "Ate Mara",
+      "senderRole": "system",
+      "submissionId": "sub-pldt-bea-flagged",
+      "text": "Creator Ate Mara approved Bunso Bea's payment of ₱800.00 for PLDT Home Fiber 2699.",
+      "createdAt": "2026-12-24T05:28:06.610Z"
     }
   ],
   "knowledgeDocs": [

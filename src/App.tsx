@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
+import type { User } from './lib/workspaceAuth';
 import { getDefaultNearingDeadlinePortfolio } from '../shared/ledger';
 import type { AppDatabase, KnowledgeDoc } from '../shared/types';
 import {
@@ -316,9 +316,7 @@ export default function App() {
   };
 
   const handleGoogleSignIn = async () => {
-    const res = await signInWithGoogleWorkspace();
-    setGoogleUser(res.user);
-    setWorkspaceConnected(Boolean(res.accessToken));
+    await signInWithGoogleWorkspace();
   };
 
   const handleGoogleSignOut = async () => {

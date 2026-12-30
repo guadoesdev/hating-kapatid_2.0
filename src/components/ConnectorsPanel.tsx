@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
+import type { User } from '../lib/workspaceAuth';
 import { getBillExpectedTotal } from '../../shared/ledger';
 import type { AgentActionLog, Portfolio } from '../../shared/types';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -57,7 +57,7 @@ export const ConnectorsPanel: React.FC<ConnectorsPanelProps> = ({
     setSigningIn(true);
     try {
       await onGoogleSignIn();
-      setStatusMessage('Connected Gmail and Google Calendar for this session.');
+      setStatusMessage('Redirecting to Google…');
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Google Sign-In was cancelled or failed.'

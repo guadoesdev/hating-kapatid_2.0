@@ -24,6 +24,7 @@ import type {
   SiblingMember,
   SplitMode,
 } from './shared/types';
+import { requireMember, securityHeaders } from './server/auth';
 import { processPortfolioChatMessage } from './server/agent';
 import {
   generateNextCycleInDb,
@@ -36,13 +37,11 @@ import {
   createGoogleCalendarDueEvent,
   sendGmailReferralInviteEmail,
 } from './server/gmailTool';
-import { loadDb, saveDb, saveUploadedImage, UPLOADS_DIR } from './server/store';
+import { downloadUpload, loadDb, saveDb, saveUploadedImage, UPLOADS_DIR } from './server/store';
 
-function getBearerToken(req: express.Request): string | null {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  const token = header.slice(7).trim();
-  return token.length > 0 ? token : null;
+function getGoogleAccessToken(req: express.Request): string | null {
+  const token = req.get('x-google-access-token')?.trim();
+  return token || null;
 }
 
 const VALID_CATEGORIES = new Set<ExpenseCategory>([
@@ -115,33 +114,48 @@ async function bootstrap() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
+  // Express 4 does not catch rejected promises from async handlers.
+  for (const method of ['get', 'post', 'patch'] as const) {
+    const original = (app[method] as any).bind(app);
+    (app as any)[method] = (route: string, ...handlers: any[]) =>
+      handlers.length
+        ? original(route, ...handlers.map((h) => (req: any, res: any, next: any) =>
+            Promise.resolve(h(req, res, next)).catch(next)))
+        : original(route);
+  }
+
+  app.use(securityHeaders);
   app.use(express.json({ limit: '12mb' }));
+  app.use('/api', requireMember);
 
   // Serve uploaded proof screenshots safely
-  app.get('/api/uploads/:filename', (req, res) => {
+  app.get('/api/uploads/:filename', async (req, res) => {
     const filename = path.basename(req.params.filename || '');
     if (!filename || filename.includes('..')) {
       return res.status(400).json({ error: 'Invalid filename' });
     }
     const resolved = path.resolve(UPLOADS_DIR, filename);
-    if (!resolved.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(resolved)) {
+    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
       return res.status(404).json({ error: 'Image not found' });
     }
-    return res.sendFile(resolved);
+    if (fs.existsSync(resolved)) return res.sendFile(resolved);
+    const file = await downloadUpload(filename);
+    if (!file) return res.status(404).json({ error: 'Image not found' });
+    return res.type(path.extname(filename)).send(file);
   });
 
   // Load entire workspace state (and auto-materialize any due recurring cycles)
-  app.get('/api/state', (_req, res) => {
-    const db = loadDb();
+  app.get('/api/state', async (_req, res) => {
+    const db = await loadDb();
     const { cyclesGenerated } = processDueRecurringPortfolios(db);
     if (cyclesGenerated > 0) {
-      saveDb(db);
+      await saveDb(db);
     }
     res.json(db);
   });
 
   // Create a new Portfolio (grouped-bills container)
-  app.post('/api/portfolios', (req, res) => {
+  app.post('/api/portfolios', async (req, res) => {
     try {
       const body = req.body as {
         title?: string;
@@ -211,7 +225,7 @@ async function bootstrap() {
         createdAt: new Date().toISOString(),
       };
 
-      const db = loadDb();
+      const db = await loadDb();
       db.portfolios.unshift(portfolio);
 
       const frequencyNote =
@@ -232,7 +246,7 @@ async function bootstrap() {
       };
       db.messages.push(welcomeMsg);
 
-      saveDb(db);
+      await saveDb(db);
       return res.status(201).json({ portfolio, db });
     } catch (err) {
       return res.status(500).json({
@@ -242,9 +256,9 @@ async function bootstrap() {
   });
 
   // Manually generate the next independent cycle for a recurring Portfolio (Creator-only)
-  app.post('/api/portfolios/:id/next-cycle', (req, res) => {
+  app.post('/api/portfolios/:id/next-cycle', async (req, res) => {
     try {
-      const db = loadDb();
+      const db = await loadDb();
       const portfolio = db.portfolios.find((p) => p.id === req.params.id);
       if (!portfolio) {
         return res.status(404).json({ error: 'Portfolio not found.' });
@@ -281,7 +295,7 @@ async function bootstrap() {
         source: 'manual',
       });
 
-      saveDb(db);
+      await saveDb(db);
       return res.status(201).json({
         portfolio: nextPortfolio,
         previousPortfolio: portfolio,
@@ -296,9 +310,9 @@ async function bootstrap() {
   });
 
   // Add a new Bill strictly inside an existing Portfolio
-  app.post('/api/portfolios/:id/bills', (req, res) => {
+  app.post('/api/portfolios/:id/bills', async (req, res) => {
     try {
-      const db = loadDb();
+      const db = await loadDb();
       const portfolio = db.portfolios.find((p) => p.id === req.params.id);
       if (!portfolio) {
         return res.status(404).json({ error: 'Portfolio not found.' });
@@ -402,7 +416,7 @@ async function bootstrap() {
         createdAt: new Date().toISOString(),
       });
 
-      saveDb(db);
+      await saveDb(db);
       return res.status(201).json({ bill, portfolio, db });
     } catch (err) {
       return res.status(500).json({
@@ -412,8 +426,8 @@ async function bootstrap() {
   });
 
   // Update portfolio details/settings, add a sibling to roster, or retire portfolio
-  app.patch('/api/portfolios/:id', (req, res) => {
-    const db = loadDb();
+  app.patch('/api/portfolios/:id', async (req, res) => {
+    const db = await loadDb();
     const portfolio = db.portfolios.find((p) => p.id === req.params.id);
     if (!portfolio) {
       return res.status(404).json({ error: 'Portfolio not found.' });
@@ -463,7 +477,7 @@ async function bootstrap() {
           createdAt: new Date().toISOString(),
         });
       }
-      saveDb(db);
+      await saveDb(db);
       return res.json({ portfolio, db });
     }
 
@@ -641,13 +655,13 @@ async function bootstrap() {
       });
     }
 
-    saveDb(db);
+    await saveDb(db);
     return res.json({ portfolio, db });
   });
 
   // Update individual bill settings (e.g., daily reminders toggle, instructions, dueDate)
-  app.patch('/api/bills/:billId', (req, res) => {
-    const db = loadDb();
+  app.patch('/api/bills/:billId', async (req, res) => {
+    const db = await loadDb();
     const found = findBillInDb(db.portfolios, req.params.billId);
     if (!found) {
       return res.status(404).json({ error: 'Bill not found.' });
@@ -681,14 +695,14 @@ async function bootstrap() {
       bill.dueDate = body.dueDate;
     }
 
-    saveDb(db);
+    await saveDb(db);
     return res.json({ bill, portfolio, db });
   });
 
   // Post a message to portfolio chat & invoke Payment Verification & Reactive Help Agent
   app.post('/api/portfolios/:id/messages', async (req, res) => {
     try {
-      const db = loadDb();
+      const db = await loadDb();
       const portfolio = db.portfolios.find((p) => p.id === req.params.id);
       if (!portfolio) {
         return res.status(404).json({ error: 'Portfolio not found.' });
@@ -719,7 +733,7 @@ async function bootstrap() {
 
       let imageUrl: string | undefined;
       if (imageBase64) {
-        imageUrl = saveUploadedImage(imageBase64, 'proof');
+        imageUrl = await saveUploadedImage(imageBase64, 'proof');
       }
 
       const userMessage: ChatMessage = {
@@ -735,7 +749,7 @@ async function bootstrap() {
 
       db.messages.push(userMessage);
 
-      const workspaceAccessToken = getBearerToken(req);
+      const workspaceAccessToken = getGoogleAccessToken(req);
 
       const agentResult = await processPortfolioChatMessage({
         db,
@@ -752,7 +766,7 @@ async function bootstrap() {
         db.messages.push(agentResult.agentReply);
       }
 
-      saveDb(db);
+      await saveDb(db);
 
       return res.status(201).json({
         intent: agentResult.intent,
@@ -773,8 +787,8 @@ async function bootstrap() {
   });
 
   // Creator approves, edits & approves (including bill assignment), or rejects a submission
-  app.post('/api/submissions/:id/review', (req, res) => {
-    const db = loadDb();
+  app.post('/api/submissions/:id/review', async (req, res) => {
+    const db = await loadDb();
     const submission = db.submissions.find((s) => s.id === req.params.id);
     if (!submission) {
       return res.status(404).json({ error: 'Submission not found.' });
@@ -884,13 +898,13 @@ async function bootstrap() {
       return res.status(400).json({ error: 'Invalid review action.' });
     }
 
-    saveDb(db);
+    await saveDb(db);
     return res.json({ submission, db });
   });
 
   // Upload bill statement, receipt, or forwarded email text to portfolio knowledge base
-  app.post('/api/portfolios/:id/documents', (req, res) => {
-    const db = loadDb();
+  app.post('/api/portfolios/:id/documents', async (req, res) => {
+    const db = await loadDb();
     const portfolio = db.portfolios.find((p) => p.id === req.params.id);
     if (!portfolio) {
       return res.status(404).json({ error: 'Portfolio not found.' });
@@ -936,13 +950,13 @@ async function bootstrap() {
     };
 
     db.knowledgeDocs.unshift(doc);
-    saveDb(db);
+    await saveDb(db);
     return res.status(201).json({ doc, db });
   });
 
   // Manual Creator "Nudge Unpaid" button
   app.post('/api/portfolios/:id/nudge', async (req, res) => {
-    const db = loadDb();
+    const db = await loadDb();
     const portfolio = db.portfolios.find((p) => p.id === req.params.id);
     if (!portfolio) {
       return res.status(404).json({ error: 'Portfolio not found.' });
@@ -964,7 +978,7 @@ async function bootstrap() {
       });
     }
 
-    const token = getBearerToken(req);
+    const token = getGoogleAccessToken(req);
     const result = await runNudgeForPortfolio({
       db,
       portfolioId: portfolio.id,
@@ -980,29 +994,29 @@ async function bootstrap() {
       });
     }
 
-    saveDb(db);
+    await saveDb(db);
     return res.json({ ...result, db });
   });
 
   // Trigger Daily 9:00 AM Reminder Cron manually or for verification
   app.post('/api/cron/daily-reminders', async (req, res) => {
-    const token = getBearerToken(req);
+    const token = getGoogleAccessToken(req);
     const body = (req.body ?? {}) as { sendEmails?: boolean };
     const summary = await runDailyReminderCron(token, Boolean(body.sendEmails));
-    const db = loadDb();
+    const db = await loadDb();
     return res.json({ summary, db });
   });
 
   // Sync a specific bill's due date to Google Calendar
   app.post('/api/bills/:billId/calendar-sync', async (req, res) => {
-    const token = getBearerToken(req);
+    const token = getGoogleAccessToken(req);
     if (!token) {
       return res.status(401).json({
         error: 'Please sign in with Google first to sync due dates to Google Calendar.',
       });
     }
 
-    const db = loadDb();
+    const db = await loadDb();
     const found = findBillInDb(db.portfolios, req.params.billId);
     if (!found) {
       return res.status(404).json({ error: 'Bill not found.' });
@@ -1019,7 +1033,7 @@ async function bootstrap() {
     }
 
     found.bill.calendarSyncedAt = new Date().toISOString();
-    saveDb(db);
+    await saveDb(db);
     return res.json({
       ok: true,
       htmlLink: result.htmlLink,
@@ -1030,8 +1044,8 @@ async function bootstrap() {
   });
 
   // Download universal .ics calendar file for a specific bill due date
-  app.get('/api/bills/:billId/calendar.ics', (req, res) => {
-    const db = loadDb();
+  app.get('/api/bills/:billId/calendar.ics', async (req, res) => {
+    const db = await loadDb();
     const found = findBillInDb(db.portfolios, req.params.billId);
     if (!found) {
       return res.status(404).json({ error: 'Bill not found.' });
@@ -1047,7 +1061,7 @@ async function bootstrap() {
 
   // Fetch recent payment/bill emails from connected Gmail to import into Knowledge Base
   app.get('/api/gmail/recent-receipts', async (req, res) => {
-    const token = getBearerToken(req);
+    const token = getGoogleAccessToken(req);
     if (!token) {
       return res.status(401).json({
         error: 'Connect Google Workspace (Gmail) first to scan recent payment receipts.',
@@ -1118,7 +1132,7 @@ async function bootstrap() {
   // Create or resend a referral code invite for an unregistered email (Creator-only)
   app.post('/api/invites', async (req, res) => {
     try {
-      const db = loadDb();
+      const db = await loadDb();
       const body = (req.body ?? {}) as {
         actingSiblingId?: string;
         portfolioId?: string;
@@ -1193,7 +1207,7 @@ async function bootstrap() {
       const invitePath = `/?invite=${encodeURIComponent(invite.code)}&email=${encodeURIComponent(invite.email)}`;
       const inviteUrl = `${getSafeOrigin(req)}${invitePath}`;
 
-      const token = getBearerToken(req);
+      const token = getGoogleAccessToken(req);
       let emailSentViaGmail = false;
       let gmailError: string | undefined;
 
@@ -1215,7 +1229,7 @@ async function bootstrap() {
         }
       }
 
-      saveDb(db);
+      await saveDb(db);
       return res.status(201).json({
         invite,
         invitePath,
@@ -1232,8 +1246,8 @@ async function bootstrap() {
   });
 
   // Lookup referral invite metadata by code
-  app.get('/api/invites/:code', (req, res) => {
-    const db = loadDb();
+  app.get('/api/invites/:code', async (req, res) => {
+    const db = await loadDb();
     const code = (req.params.code ?? '').trim().toUpperCase();
     if (!code) {
       return res.status(400).json({ error: 'Referral code is required.' });
@@ -1257,9 +1271,9 @@ async function bootstrap() {
   });
 
   // Complete registration using a single-use referral code
-  app.post('/api/register', (req, res) => {
+  app.post('/api/register', async (req, res) => {
     try {
-      const db = loadDb();
+      const db = await loadDb();
       const body = (req.body ?? {}) as {
         code?: string;
         email?: string;
@@ -1320,7 +1334,7 @@ async function bootstrap() {
       invite.acceptedAt = nowIso;
       db.registeredAccounts.unshift(account);
 
-      saveDb(db);
+      await saveDb(db);
       return res.status(201).json({ account, invite, db });
     } catch (err) {
       return res.status(500).json({
@@ -1339,7 +1353,7 @@ async function bootstrap() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', async (_req, res) => {
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }

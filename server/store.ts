@@ -1,16 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AppDatabase,
-  Bill,
-  ExpenseCategory,
   Portfolio,
   SiblingMember,
-  SplitMode,
 } from '../shared/types';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_PATH = path.resolve(DATA_DIR, 'hatingkapatid.json');
 export const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 
 function ensureDirs() {
@@ -482,133 +479,98 @@ export function createSeedDatabase(): AppDatabase {
   };
 }
 
-interface LegacyFlatPortfolio {
-  id: string;
-  title: string;
-  category?: ExpenseCategory;
-  billingCycle: string;
-  dueDate?: string;
-  currency: string;
-  splitMode?: SplitMode;
-  totalExpectedAmount?: number;
-  paymentInstructions?: string;
-  dailyRemindersEnabled?: boolean;
-  calendarSyncedAt?: string;
-  creatorId: string;
-  members: Array<SiblingMember & { customShareAmount?: number }>;
-  bills?: Bill[];
-  createdAt: string;
+// [key in AppDatabase, table name, newest first]
+const COLLECTIONS = [
+  ['portfolios', 'portfolios', true],
+  ['submissions', 'submissions', true],
+  ['messages', 'messages', false],
+  ['knowledgeDocs', 'knowledge_docs', true],
+  ['actionLogs', 'action_logs', false],
+  ['registeredAccounts', 'registered_accounts', true],
+  ['referralInvites', 'referral_invites', true],
+] as const;
+
+const BUCKET = 'uploads';
+let client: SupabaseClient | null = null;
+
+function supabase(): SupabaseClient {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SECRET_KEY;
+  if (!url || !key) throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY must be set.');
+  client ??= createClient(url, key, { auth: { persistSession: false } });
+  return client;
 }
 
-function migrateIfNeeded(rawDb: AppDatabase): AppDatabase {
-  let migrated = false;
-  const portfolios: Portfolio[] = (rawDb.portfolios as unknown as LegacyFlatPortfolio[]).map(
-    (p) => {
-      if (Array.isArray(p.bills)) {
-        return p as unknown as Portfolio;
-      }
-      migrated = true;
-      const customShares: Record<string, number> = {};
-      for (const m of p.members) {
-        if (typeof m.customShareAmount === 'number') {
-          customShares[m.id] = m.customShareAmount;
-        }
-      }
-      const billId = `bill-${p.id}`;
-      const bill: Bill = {
-        id: billId,
-        portfolioId: p.id,
-        title: p.title,
-        category: p.category ?? 'other',
-        dueDate: p.dueDate ?? dateDaysFromNow(7),
-        splitMode: p.splitMode ?? 'fixed',
-        totalExpectedAmount: p.totalExpectedAmount ?? 0,
-        customShares: p.splitMode === 'custom' ? customShares : undefined,
-        paymentInstructions:
-          p.paymentInstructions ?? 'Drop screenshot or reference number in chat.',
-        dailyRemindersEnabled: p.dailyRemindersEnabled ?? true,
-        calendarSyncedAt: p.calendarSyncedAt,
-        createdAt: p.createdAt,
-      };
-      return {
-        id: p.id,
-        title: p.title,
-        billingCycle: p.billingCycle,
-        currency: p.currency,
-        creatorId: p.creatorId,
-        members: p.members.map(({ customShareAmount: _omit, ...rest }) => rest),
-        bills: [bill],
-        createdAt: p.createdAt,
-      };
+// What each loaded database looked like, so saveDb writes only the rows that changed.
+const snapshots = new WeakMap<AppDatabase, Map<string, string>>();
+
+type Row = { id: string; data: any };
+
+async function readTable(table: string): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase().from(table).select('id, data').order('id').range(from, from + 999);
+    if (error) throw new Error(`Supabase read failed (${table}): ${error.message}`);
+    rows.push(...(data as Row[]));
+    if (data.length < 1000) return rows;
+  }
+}
+
+async function upsert(table: string, rows: Row[], ignoreDuplicates = false) {
+  if (!rows.length) return;
+  const { error } = await supabase().from(table).upsert(rows, { ignoreDuplicates });
+  if (error) throw new Error(`Supabase write failed (${table}): ${error.message}`);
+}
+
+export async function loadDb(): Promise<AppDatabase> {
+  let meta = await readTable('meta');
+  if (!meta.length) {
+    // First run: insert the demo data without overwriting anything.
+    const seed = createSeedDatabase();
+    for (const [key, table] of COLLECTIONS) {
+      await upsert(table, (seed[key] as { id: string }[]).map((r) => ({ id: r.id, data: r })), true);
     }
+    meta = [{ id: 'cron', data: { lastCronRunAt: seed.lastCronRunAt } }];
+    await upsert('meta', meta, true);
+  }
+  const db = { lastCronRunAt: meta[0].data.lastCronRunAt } as any;
+  const snapshot = new Map<string, string>([['meta', JSON.stringify(db.lastCronRunAt)]]);
+  await Promise.all(
+    COLLECTIONS.map(async ([key, table, newestFirst]) => {
+      const rows = await readTable(table);
+      for (const r of rows) snapshot.set(`${table}:${r.id}`, JSON.stringify(r.data));
+      const at = (r: any) => String(r.createdAt ?? r.registeredAt ?? r.sentAt ?? '');
+      db[key] = rows
+        .map((r) => r.data)
+        .sort((x, y) => (newestFirst ? at(y).localeCompare(at(x)) : at(x).localeCompare(at(y))));
+    })
   );
-
-  if (!migrated) {
-    return {
-      ...rawDb,
-      registeredAccounts: Array.isArray(rawDb.registeredAccounts)
-        ? rawDb.registeredAccounts
-        : [],
-      referralInvites: Array.isArray(rawDb.referralInvites)
-        ? rawDb.referralInvites
-        : [],
-    };
-  }
-
-  const billMap = new Map<string, Bill>();
-  for (const port of portfolios) {
-    if (port.bills[0]) {
-      billMap.set(port.id, port.bills[0]);
-    }
-  }
-
-  const nextDb: AppDatabase = {
-    ...rawDb,
-    portfolios,
-    registeredAccounts: Array.isArray(rawDb.registeredAccounts)
-      ? rawDb.registeredAccounts
-      : [],
-    referralInvites: Array.isArray(rawDb.referralInvites)
-      ? rawDb.referralInvites
-      : [],
-    submissions: rawDb.submissions.map((s) => {
-      if (s.billId) return s;
-      const fallbackBill = billMap.get(s.portfolioId);
-      return fallbackBill
-        ? { ...s, billId: fallbackBill.id, billTitle: fallbackBill.title }
-        : s;
-    }),
-  };
-  saveDb(nextDb);
-  return nextDb;
+  snapshots.set(db, snapshot);
+  return db as AppDatabase;
 }
 
-export function loadDb(): AppDatabase {
-  ensureDirs();
-  if (!fs.existsSync(DB_PATH)) {
-    const seed = createSeedDatabase();
-    saveDb(seed);
-    return seed;
+export async function saveDb(db: AppDatabase): Promise<void> {
+  const snapshot = snapshots.get(db);
+  if (!snapshot) throw new Error('saveDb needs a database returned by loadDb.');
+  for (const [key, table] of COLLECTIONS) {
+    const changed = (db[key] as { id: string }[]).filter(
+      (r) => snapshot.get(`${table}:${r.id}`) !== JSON.stringify(r)
+    );
+    await upsert(table, changed.map((r) => ({ id: r.id, data: r })));
+    for (const r of changed) snapshot.set(`${table}:${r.id}`, JSON.stringify(r));
   }
-  try {
-    const raw = fs.readFileSync(DB_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as AppDatabase;
-    return migrateIfNeeded(parsed);
-  } catch {
-    const seed = createSeedDatabase();
-    saveDb(seed);
-    return seed;
+  if (snapshot.get('meta') !== JSON.stringify(db.lastCronRunAt)) {
+    await upsert('meta', [{ id: 'cron', data: { lastCronRunAt: db.lastCronRunAt } }]);
+    snapshot.set('meta', JSON.stringify(db.lastCronRunAt));
   }
 }
 
-export function saveDb(db: AppDatabase): void {
-  ensureDirs();
-  const tmpPath = path.resolve(DATA_DIR, `hatingkapatid.${Date.now()}.tmp.json`);
-  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, DB_PATH);
+export async function downloadUpload(filename: string): Promise<Buffer | null> {
+  const { data, error } = await supabase().storage.from(BUCKET).download(filename);
+  return error ? null : Buffer.from(await data.arrayBuffer());
 }
 
-export function saveUploadedImage(base64DataUrl: string, prefix = 'proof'): string {
+export async function saveUploadedImage(base64DataUrl: string, prefix = 'proof'): Promise<string> {
   ensureDirs();
   const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(
     base64DataUrl.trim()
@@ -629,7 +591,10 @@ export function saveUploadedImage(base64DataUrl: string, prefix = 'proof'): stri
   if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
     throw new Error('Invalid upload path.');
   }
+  // Local copy is a temporary cache for OCR and Gemini during this request.
   fs.writeFileSync(targetPath, buffer);
+  const { error } = await supabase().storage.from(BUCKET).upload(filename, buffer, { contentType: mime });
+  if (error) throw new Error(`Receipt upload failed: ${error.message}`);
   return `/api/uploads/${filename}`;
 }
 
