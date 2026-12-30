@@ -9,12 +9,20 @@ function supabase(): SupabaseClient {
   return client;
 }
 
-/** HOUSEHOLD_MEMBERS="you@gmail.com=sib-mara,sibling@gmail.com=sib-paolo". Anyone else is refused. */
-function memberId(email: string): string | undefined {
-  for (const entry of (process.env.HOUSEHOLD_MEMBERS ?? '').split(',')) {
-    const [address, id] = entry.split('=').map((v) => v.trim());
-    if (address && id && address.toLowerCase() === email.toLowerCase()) return id;
-  }
+// The creator in the seed data. ADMIN_EMAIL always signs in as this member.
+const ADMIN_MEMBER_ID = 'sib-mara';
+
+/** Everyone else needs a row in the household_members table. */
+async function memberId(email: string): Promise<string | undefined> {
+  const address = email.toLowerCase();
+  if (address === process.env.ADMIN_EMAIL?.trim().toLowerCase()) return ADMIN_MEMBER_ID;
+  const { data, error } = await supabase()
+    .from('household_members')
+    .select('member_id')
+    .eq('email', address)
+    .maybeSingle();
+  if (error) console.error('[auth] member lookup failed:', error.message);
+  return data?.member_id;
 }
 
 function cookieToken(req: express.Request): string | undefined {
@@ -40,7 +48,7 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
   } catch {
     return res.status(401).json({ error: 'Your session is invalid or expired. Sign in again.' });
   }
-  const id = memberId(email);
+  const id = await memberId(email);
   if (!id) return res.status(403).json({ error: `${email} is not a member of this household.` });
   // Never trust the identity the browser sends.
   if (req.method !== 'GET') req.body = { ...req.body, actingSiblingId: id, senderId: id };

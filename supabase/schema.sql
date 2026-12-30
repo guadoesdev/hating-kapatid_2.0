@@ -12,3 +12,12 @@ end $$;
 
 insert into storage.buckets (id, name, public) values ('uploads', 'uploads', false)
 on conflict (id) do nothing;
+
+create table if not exists public.household_members (
+  email text primary key check (email = lower(email)),
+  member_id text not null unique,
+  created_at timestamptz not null default now()
+);
+alter table public.household_members enable row level security;
+revoke all on public.household_members from anon, authenticated;
+grant all on public.household_members to service_role;
