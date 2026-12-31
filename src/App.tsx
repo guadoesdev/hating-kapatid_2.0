@@ -19,7 +19,7 @@ import {
 import {
   initWorkspaceAuth,
   signInWithGoogleWorkspace,
-  signOutWorkspace,
+  disconnectGmail,
 } from './lib/workspaceAuth';
 import { ChatPanel } from './components/ChatPanel';
 import { ConnectorsPanel } from './components/ConnectorsPanel';
@@ -320,8 +320,7 @@ export default function App() {
   };
 
   const handleGoogleSignOut = async () => {
-    await signOutWorkspace();
-    setGoogleUser(null);
+    await disconnectGmail();
     setWorkspaceConnected(false);
   };
 

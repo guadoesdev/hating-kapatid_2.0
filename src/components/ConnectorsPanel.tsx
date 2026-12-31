@@ -1,3 +1,4 @@
+import { GoogleLink } from './GoogleLink';
 import { AdminInvites } from './AdminInvites';
 import React, { useEffect, useState } from 'react';
 import type { User } from '../lib/workspaceAuth';
@@ -122,6 +123,7 @@ export const ConnectorsPanel: React.FC<ConnectorsPanelProps> = ({
         </p>
       </div>
 
+      <GoogleLink />
       <AdminInvites />
 
       {error && (
@@ -186,7 +188,7 @@ export const ConnectorsPanel: React.FC<ConnectorsPanelProps> = ({
                   onClick={() => void onGoogleSignOut()}
                   className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  Disconnect Google
+                  Disconnect Gmail
                 </button>
               </div>
             ) : (

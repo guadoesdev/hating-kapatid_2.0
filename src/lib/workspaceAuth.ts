@@ -63,13 +63,58 @@ window.fetch = async (input, init) => {
   return nativeFetch(input, { ...init, headers });
 };
 
+const returnParams = () =>
+  new URLSearchParams(`${window.location.search.slice(1)}&${window.location.hash.slice(1)}`);
+
+// Read before Supabase rewrites the URL after returning from Google.
+export const linkError = (() => {
+  const params = returnParams();
+  if (params.get('error_code') === 'identity_already_exists') {
+    return 'That Google account is already used by another sign-in. Ask your admin for help.';
+  }
+  return params.get('error_description') ?? '';
+})();
+
+const redirectTo = () => window.location.origin + window.location.pathname;
+
+export interface Account {
+  email: string;
+  codeOnly: boolean;
+}
+
+export async function getAccount(): Promise<Account | null> {
+  const { data } = await supabase.auth.getSession();
+  const user = data.session?.user;
+  if (!user) return null;
+  const google = user.identities?.find((i) => i.provider === 'google');
+  return {
+    email: String(google?.identity_data?.email ?? user.email ?? ''),
+    codeOnly: Boolean(user.is_anonymous),
+  };
+}
+
+/** Attaches Google to the current account, keeping the same user ID. Asks for no Gmail access. */
+export async function linkGoogle(): Promise<void> {
+  sessionStorage.removeItem(WANTS_WORKSPACE);
+  const { error } = await supabase.auth.linkIdentity({
+    provider: 'google',
+    options: { redirectTo: redirectTo(), queryParams: { prompt: 'select_account' } },
+  });
+  if (error) throw error;
+}
+
 async function redirectToGoogle(scopes?: string) {
+  const account = await getAccount();
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: window.location.origin + window.location.pathname + window.location.search,
+      redirectTo: redirectTo() + window.location.search,
       scopes,
-      queryParams: { prompt: 'select_account consent' },
+      queryParams: {
+        prompt: 'select_account consent',
+        // Preselect the account already in use, so connecting Gmail does not switch users.
+        ...(account?.email ? { login_hint: account.email } : {}),
+      },
     },
   });
   if (error) throw error;
@@ -109,7 +154,7 @@ export async function signInWithCode(code: string): Promise<void> {
 
 export async function signInWithGoogleWorkspace(): Promise<void> {
   if (current?.user.is_anonymous) {
-    throw new Error('Linking Google to a code sign-in is not available yet.');
+    throw new Error('Link your Google account first, then connect Gmail.');
   }
   sessionStorage.setItem(WANTS_WORKSPACE, '1');
   await redirectToGoogle(WORKSPACE_SCOPES.join(' '));
@@ -138,6 +183,19 @@ export function initWorkspaceAuth(
 
 export function getWorkspaceAccessToken(): string | null {
   return cachedAccessToken;
+}
+
+/** Removes Gmail and Calendar access but keeps you signed in to the app. */
+export async function disconnectGmail(): Promise<void> {
+  const token = cachedAccessToken;
+  cachedAccessToken = null;
+  if (!token) return;
+  await fetch('https://oauth2.googleapis.com/revoke', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token }),
+    mode: 'no-cors',
+  }).catch(() => {});
 }
 
 export async function signOutWorkspace(): Promise<void> {
