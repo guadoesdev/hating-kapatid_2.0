@@ -54,6 +54,7 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
     : req.method === 'GET' ? cookieToken(req) : undefined;
   if (!token) return res.status(401).json({ error: 'Please sign in with Google.' });
   let userId: string;
+  let anonymous = false;
   let googleEmail: string | undefined;
   try {
     // Supabase checks the signature, expiry and that the user still exists.
@@ -61,6 +62,7 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
     const user = data.user;
     if (error || !user) throw new Error('rejected');
     userId = user.id;
+    anonymous = Boolean(user.is_anonymous);
     if (user.email && user.email_confirmed_at && user.app_metadata.providers?.includes('google')) {
       googleEmail = user.email;
     }
@@ -72,6 +74,8 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
     return res.status(403).json({ error: `${googleEmail ?? 'This account'} is not a member of this household.` });
   }
   res.locals.member = member;
+  res.locals.userId = userId;
+  res.locals.anonymous = anonymous;
   const id = member.memberId;
   // Never trust the identity the browser sends.
   if (req.method !== 'GET') req.body = { ...req.body, actingSiblingId: id, senderId: id };

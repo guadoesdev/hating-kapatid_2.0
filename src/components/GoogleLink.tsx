@@ -21,13 +21,13 @@ export const GoogleLink: React.FC = () => {
       <div className="mr-auto max-w-md">
         <h2 className="font-display text-base font-bold text-slate-900">Your account</h2>
         <p className="mt-1 text-sm text-slate-600">
-          {account.codeOnly
-            ? 'You signed in with an invite code. Link Google to sign in on any device and to connect Gmail.'
+          {!account.googleLinked
+            ? 'Google is not linked. Link it to connect Gmail.'
             : `Google linked: ${account.email}`}
         </p>
         {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
       </div>
-      {account.codeOnly && (
+      {!account.googleLinked && (
         <button type="button" className={button} disabled={busy}
           onClick={() => {
             setBusy(true);

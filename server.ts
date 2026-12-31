@@ -25,6 +25,7 @@ import type {
   SplitMode,
 } from './shared/types';
 import { adminOnly, createInvite, listInvites, revokeInvite } from './server/invites';
+import { setPassword } from './server/password';
 import { redeemInvite } from './server/redeem';
 import { runScopedGmailCrossCheck } from './server/gmailTool';
 import { memberEmails, requireMember, securityHeaders } from './server/auth';
@@ -132,6 +133,7 @@ async function bootstrap() {
   // Before the member check: the caller is not a member until the code is accepted.
   app.post('/api/auth/redeem', redeemInvite);
   app.use('/api', requireMember);
+  app.post('/api/account/password', setPassword);
   app.get('/api/admin/invites', adminOnly, listInvites);
   app.post('/api/admin/invites', adminOnly, createInvite);
   app.post('/api/admin/invites/revoke', adminOnly, revokeInvite);

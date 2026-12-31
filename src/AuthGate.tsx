@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { startSession, signInWithCode, signInWithGoogle, signOutWorkspace } from './lib/workspaceAuth';
+import { createPassword, signInWithPassword, startSession, signInWithCode, signInWithGoogle, signOutWorkspace } from './lib/workspaceAuth';
 
 // An example split, to show what the app does before anyone signs in.
 const SHARES = [
@@ -17,13 +17,29 @@ const GoogleMark = () => (
   </svg>
 );
 
+const field =
+  'mt-1 h-13 w-full rounded-xl border border-slate-300 px-4 text-base font-normal read-only:bg-slate-100 focus:outline-2 focus:outline-teal-700';
+
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<'loading' | 'out' | 'in'>('loading');
+  const [state, setState] = useState<'loading' | 'out' | 'setup' | 'in'>('loading');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [useCode, setUseCode] = useState(false);
   const [code, setCode] = useState('');
   const [redeeming, setRedeeming] = useState(false);
+
+  const [memberId, setMemberId] = useState('');
+  const [password, setPassword] = useState('');
+
+  const submitPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setRedeeming(true);
+    const action = state === 'setup' ? createPassword : signInWithPassword;
+    action(memberId, password)
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setRedeeming(false));
+  };
 
   const submitCode = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,6 +59,10 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           setState('out');
           setBusy(false);
           if (message) setError(message);
+        },
+        (id) => {
+          setMemberId(id);
+          setState('setup');
         }
       ),
     []
@@ -86,9 +106,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       <main className="flex items-center justify-center px-6 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
         <div className="w-full max-w-sm">
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900">Sign in to your household</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900">{state === 'setup' ? 'Set your password' : 'Sign in to your household'}</h2>
           <p className="mt-2 text-base leading-relaxed text-slate-600">
-            Use the Google account your household admin added, or an invite code from them.
+            {state === 'setup'
+              ? 'Next time, sign in with your member ID and this password.'
+              : 'Use your member ID, Google account or an invite code.'}
           </p>
 
           {error && (
@@ -100,7 +122,29 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           )}
 
-          {state === 'loading' ? (
+          {(state === 'out' || state === 'setup') && (
+            <form onSubmit={submitPassword} className="mt-6 space-y-3">
+              <label className="block text-sm font-semibold text-slate-900">
+                Member ID
+                <input required autoComplete="username" autoCapitalize="none" spellCheck={false}
+                  readOnly={state === 'setup'} value={memberId}
+                  onChange={(e) => setMemberId(e.target.value)} className={field} />
+              </label>
+              <label className="block text-sm font-semibold text-slate-900">
+                {state === 'setup' ? 'New password (at least 10 characters)' : 'Password'}
+                <input required type="password" value={password}
+                  minLength={state === 'setup' ? 10 : undefined} maxLength={72}
+                  autoComplete={state === 'setup' ? 'new-password' : 'current-password'}
+                  onChange={(e) => setPassword(e.target.value)} className={field} />
+              </label>
+              <button type="submit" disabled={redeeming}
+                className="h-13 w-full rounded-xl bg-teal-800 text-base font-semibold text-white hover:bg-teal-900 disabled:cursor-wait disabled:opacity-60">
+                {redeeming ? 'Please wait…' : state === 'setup' ? 'Save password' : 'Sign in'}
+              </button>
+            </form>
+          )}
+
+          {state === 'setup' ? null : state === 'loading' ? (
             <p role="status" className="mt-8 flex h-13 items-center justify-center gap-3 text-sm text-slate-600">
               <span className="size-4 animate-spin rounded-full border-2 border-slate-300 border-t-teal-700 motion-reduce:animate-none" />
               Checking your sign-in…

@@ -77,7 +77,34 @@ export const linkError = (() => {
 
 const redirectTo = () => window.location.origin + window.location.pathname;
 
+const googleIdentity = (user: User) => user.identities?.find((i) => i.provider === 'google');
+const hasGoogle = (user?: User) =>
+  Boolean(user && (googleIdentity(user) || user.app_metadata.providers?.includes('google')));
+const passwordAddress = (memberId: string) =>
+  `${memberId.trim().toLowerCase()}@users.hatingkapatid.invalid`;
+
+export async function signInWithPassword(memberId: string, password: string): Promise<void> {
+  const { error } = await supabase.auth.signInWithPassword({ email: passwordAddress(memberId), password });
+  if (error) {
+    throw new Error(error.status === 429 ? 'Too many attempts. Try again later.' : 'Wrong member ID or password.');
+  }
+}
+
+export async function createPassword(memberId: string, password: string): Promise<void> {
+  const res = await fetch('/api/account/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error ?? `Could not set the password (${res.status}).`);
+  }
+  await signInWithPassword(memberId, password);
+}
+
 export interface Account {
+  googleLinked: boolean;
   email: string;
   codeOnly: boolean;
 }
@@ -86,8 +113,9 @@ export async function getAccount(): Promise<Account | null> {
   const { data } = await supabase.auth.getSession();
   const user = data.session?.user;
   if (!user) return null;
-  const google = user.identities?.find((i) => i.provider === 'google');
+  const google = googleIdentity(user);
   return {
+    googleLinked: hasGoogle(user),
     email: String(google?.identity_data?.email ?? user.email ?? ''),
     codeOnly: Boolean(user.is_anonymous),
   };
@@ -153,21 +181,25 @@ export async function signInWithCode(code: string): Promise<void> {
 }
 
 export async function signInWithGoogleWorkspace(): Promise<void> {
-  if (current?.user.is_anonymous) {
+  if (!hasGoogle(current?.user)) {
     throw new Error('Link your Google account first, then connect Gmail.');
   }
   sessionStorage.setItem(WANTS_WORKSPACE, '1');
   await redirectToGoogle(WORKSPACE_SCOPES.join(' '));
 }
 
-export function startSession(onReady: () => void, onSignedOut: (error?: string) => void) {
+export function startSession(
+  onReady: () => void,
+  onSignedOut: (error?: string) => void,
+  onNeedsPassword: (memberId: string) => void
+) {
   const redirectError = new URLSearchParams(window.location.search).get('error_description');
   return subscribe(async (session) => {
     if (redeeming) return;
     if (!session) return onSignedOut(redirectError ?? undefined);
     const res = await fetch('/api/session', { method: 'POST' });
-    if (res.ok) return onReady();
     const data = await res.json().catch(() => ({}));
+    if (res.ok) return session.user.is_anonymous ? onNeedsPassword(data.memberId) : onReady();
     onSignedOut(data.error ?? `Sign-in check failed (${res.status}).`);
   });
 }
@@ -177,7 +209,12 @@ export function initWorkspaceAuth(
   onSignedOut: () => void
 ) {
   return subscribe((session) =>
-    session && !session.user.is_anonymous ? onSignedIn(session.user, cachedAccessToken) : onSignedOut()
+    session && hasGoogle(session.user)
+      ? onSignedIn(
+          { ...session.user, email: googleIdentity(session.user)?.identity_data?.email ?? session.user.email },
+          cachedAccessToken
+        )
+      : onSignedOut()
   );
 }
 
