@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { startSession, signInWithGoogle, signOutWorkspace } from './lib/workspaceAuth';
+import { startSession, signInWithCode, signInWithGoogle, signOutWorkspace } from './lib/workspaceAuth';
 
 // An example split, to show what the app does before anyone signs in.
 const SHARES = [
@@ -21,6 +21,19 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [state, setState] = useState<'loading' | 'out' | 'in'>('loading');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [useCode, setUseCode] = useState(false);
+  const [code, setCode] = useState('');
+  const [redeeming, setRedeeming] = useState(false);
+
+  const submitCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setRedeeming(true);
+    signInWithCode(code).catch((err: Error) => {
+      setError(err.message);
+      setRedeeming(false);
+    });
+  };
 
   useEffect(
     () =>
@@ -75,7 +88,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div className="w-full max-w-sm">
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">Sign in to your household</h2>
           <p className="mt-2 text-base leading-relaxed text-slate-600">
-            Use the Google account your household admin added.
+            Use the Google account your household admin added, or an invite code from them.
           </p>
 
           {error && (
@@ -112,6 +125,42 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </span>
             </button>
           )}
+
+          {state === 'out' &&
+            (useCode ? (
+              <form onSubmit={submitCode} className="mt-6 border-t border-slate-200 pt-6">
+                <label htmlFor="invite-code" className="text-sm font-semibold text-slate-900">
+                  Invite code
+                </label>
+                <input
+                  id="invite-code"
+                  autoFocus
+                  required
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  placeholder="XXXX-XXXX-XXXX"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  className="mt-2 h-13 w-full rounded-xl border border-slate-300 px-4 text-center font-mono text-lg tracking-widest focus:border-teal-700 focus:outline-2 focus:outline-teal-700"
+                />
+                <button
+                  type="submit"
+                  disabled={redeeming}
+                  className="mt-3 h-13 w-full rounded-xl bg-teal-800 text-base font-semibold text-white hover:bg-teal-900 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {redeeming ? 'Checking code…' : 'Sign in with code'}
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="mt-3 min-h-11 w-full text-sm font-semibold text-teal-800 underline underline-offset-4"
+                onClick={() => setUseCode(true)}
+              >
+                I have an invite code
+              </button>
+            ))}
 
           <p className="mt-6 text-sm leading-relaxed text-slate-500">
             Signing in shares your name and email. Gmail and Calendar access is asked for only if you connect them later.

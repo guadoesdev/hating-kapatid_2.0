@@ -81,7 +81,36 @@ export async function signInWithGoogle(): Promise<void> {
   await redirectToGoogle();
 }
 
+let redeeming = false;
+
+/** Signs in without Google, using a single-use code from the admin. */
+export async function signInWithCode(code: string): Promise<void> {
+  redeeming = true;
+  try {
+    if (!current) {
+      const { error } = await supabase.auth.signInAnonymously();
+      if (error) throw error;
+    }
+    const res = await fetch('/api/auth/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      await supabase.auth.signOut();
+      throw new Error(data.error ?? `Could not use that code (${res.status}).`);
+    }
+    window.location.reload();
+  } finally {
+    redeeming = false;
+  }
+}
+
 export async function signInWithGoogleWorkspace(): Promise<void> {
+  if (current?.user.is_anonymous) {
+    throw new Error('Linking Google to a code sign-in is not available yet.');
+  }
   sessionStorage.setItem(WANTS_WORKSPACE, '1');
   await redirectToGoogle(WORKSPACE_SCOPES.join(' '));
 }
@@ -89,6 +118,7 @@ export async function signInWithGoogleWorkspace(): Promise<void> {
 export function startSession(onReady: () => void, onSignedOut: (error?: string) => void) {
   const redirectError = new URLSearchParams(window.location.search).get('error_description');
   return subscribe(async (session) => {
+    if (redeeming) return;
     if (!session) return onSignedOut(redirectError ?? undefined);
     const res = await fetch('/api/session', { method: 'POST' });
     if (res.ok) return onReady();
@@ -102,7 +132,7 @@ export function initWorkspaceAuth(
   onSignedOut: () => void
 ) {
   return subscribe((session) =>
-    session ? onSignedIn(session.user, cachedAccessToken) : onSignedOut()
+    session && !session.user.is_anonymous ? onSignedIn(session.user, cachedAccessToken) : onSignedOut()
   );
 }
 

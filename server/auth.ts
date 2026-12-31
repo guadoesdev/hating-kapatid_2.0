@@ -2,7 +2,7 @@ import type express from 'express';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let client: SupabaseClient | null = null;
-function supabase(): SupabaseClient {
+export function supabase(): SupabaseClient {
   client ??= createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
     auth: { persistSession: false },
   });

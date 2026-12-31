@@ -24,6 +24,7 @@ import type {
   SiblingMember,
   SplitMode,
 } from './shared/types';
+import { redeemInvite } from './server/redeem';
 import { requireMember, securityHeaders } from './server/auth';
 import { processPortfolioChatMessage } from './server/agent';
 import {
@@ -126,6 +127,8 @@ async function bootstrap() {
 
   app.use(securityHeaders);
   app.use(express.json({ limit: '12mb' }));
+  // Before the member check: the caller is not a member until the code is accepted.
+  app.post('/api/auth/redeem', redeemInvite);
   app.use('/api', requireMember);
 
   // Serve uploaded proof screenshots safely
