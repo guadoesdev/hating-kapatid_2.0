@@ -120,7 +120,7 @@ async function bootstrap() {
     (app as any)[method] = (route: string, ...handlers: any[]) =>
       handlers.length
         ? original(route, ...handlers.map((h) => (req: any, res: any, next: any) =>
-            Promise.resolve(h(req, res, next)).catch(next)))
+          Promise.resolve(h(req, res, next)).catch(next)))
         : original(route);
   }
 
@@ -194,15 +194,15 @@ async function bootstrap() {
       const members: SiblingMember[] =
         Array.isArray(body.members) && body.members.length > 0
           ? body.members.map((m, idx) => ({
-              id: m.id || `sib-${Date.now()}-${idx}`,
-              name: (m.name || '').trim() || `Sibling ${idx + 1}`,
-              nickname: (m.nickname || m.name || '').trim() || `Sibling ${idx + 1}`,
-              email: (m.email || '').trim(),
-              role:
-                idx === 0 || m.role === 'creator'
-                  ? ('creator' as const)
-                  : ('member' as const),
-            }))
+            id: m.id || `sib-${Date.now()}-${idx}`,
+            name: (m.name || '').trim() || `Sibling ${idx + 1}`,
+            nickname: (m.nickname || m.name || '').trim() || `Sibling ${idx + 1}`,
+            email: (m.email || '').trim(),
+            role:
+              idx === 0 || m.role === 'creator'
+                ? ('creator' as const)
+                : ('member' as const),
+          }))
           : [];
 
       if (members.length === 0) {
@@ -232,8 +232,8 @@ async function bootstrap() {
         frequency === 'one-time'
           ? ''
           : ` Recurring ${formatPortfolioFrequency(
-              frequency
-            ).toLowerCase()} — next independent cycle scheduled for ${nextCycleAt}.`;
+            frequency
+          ).toLowerCase()} — next independent cycle scheduled for ${nextCycleAt}.`;
 
       const welcomeMsg: ChatMessage = {
         id: `msg-${Date.now()}-init`,
@@ -1352,9 +1352,13 @@ async function bootstrap() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    // Vercel gives built files a fixed modification time, so ETags can match across
+    // deployments. Never revalidate index.html; hashed assets can be cached forever.
+    app.use('/assets', express.static(path.join(distDir, 'assets'), { immutable: true, maxAge: '1y' }));
+    app.use('/assets', (_req, res) => void res.status(404).end());
+    app.use(express.static(distDir, { index: false, etag: false, lastModified: false }));
     app.get('*', async (_req, res) => {
-      res.sendFile(path.resolve(distDir, 'index.html'));
+      res.set('Cache-Control', 'no-store').sendFile(path.resolve(distDir, 'index.html'), { etag: false, lastModified: false });
     });
   }
 
