@@ -24,6 +24,7 @@ import type {
   SiblingMember,
   SplitMode,
 } from './shared/types';
+import { adminOnly, createInvite, listInvites, revokeInvite } from './server/invites';
 import { redeemInvite } from './server/redeem';
 import { requireMember, securityHeaders } from './server/auth';
 import { processPortfolioChatMessage } from './server/agent';
@@ -130,6 +131,9 @@ async function bootstrap() {
   // Before the member check: the caller is not a member until the code is accepted.
   app.post('/api/auth/redeem', redeemInvite);
   app.use('/api', requireMember);
+  app.get('/api/admin/invites', adminOnly, listInvites);
+  app.post('/api/admin/invites', adminOnly, createInvite);
+  app.post('/api/admin/invites/revoke', adminOnly, revokeInvite);
 
   // Serve uploaded proof screenshots safely
   app.get('/api/uploads/:filename', async (req, res) => {

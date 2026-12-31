@@ -1,3 +1,4 @@
+import { AdminInvites } from './AdminInvites';
 import React, { useEffect, useState } from 'react';
 import type { User } from '../lib/workspaceAuth';
 import { getBillExpectedTotal } from '../../shared/ledger';
@@ -120,6 +121,8 @@ export const ConnectorsPanel: React.FC<ConnectorsPanelProps> = ({
           Connect your Google account to cross-check payment receipt emails across all submissions, send creator nudges, and sync household bill due dates.
         </p>
       </div>
+
+      <AdminInvites />
 
       {error && (
         <div
