@@ -1,3 +1,4 @@
+import { createContext } from 'react';
 import { createClient, type Session, type User } from '@supabase/supabase-js';
 
 export type { User };
@@ -189,7 +190,7 @@ export async function signInWithGoogleWorkspace(): Promise<void> {
 }
 
 export function startSession(
-  onReady: () => void,
+  onReady: (member: { memberId: string; role: string }) => void,
   onSignedOut: (error?: string) => void,
   onNeedsPassword: (memberId: string) => void
 ) {
@@ -199,7 +200,7 @@ export function startSession(
     if (!session) return onSignedOut(redirectError ?? undefined);
     const res = await fetch('/api/session', { method: 'POST' });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) return session.user.is_anonymous ? onNeedsPassword(data.memberId) : onReady();
+    if (res.ok) return session.user.is_anonymous ? onNeedsPassword(data.memberId) : onReady(data);
     onSignedOut(data.error ?? `Sign-in check failed (${res.status}).`);
   });
 }
@@ -235,7 +236,36 @@ export async function disconnectGmail(): Promise<void> {
   }).catch(() => {});
 }
 
+/** Ends the session on this device: server cookie first, then the Supabase session. */
 export async function signOutWorkspace(): Promise<void> {
+  const res = await nativeFetch('/api/logout', { method: 'POST' });
+  if (!res.ok) throw new Error('Could not clear the session.');
+  const { error } = await supabase.auth.signOut({ scope: 'local' });
+  if (error) throw error;
   cachedAccessToken = null;
-  await supabase.auth.signOut();
+  sessionStorage.removeItem(WANTS_WORKSPACE);
+}
+
+export interface Profile {
+  memberId: string;
+  role: string;
+  name: string;
+  email: string | null;
+  avatar?: string;
+}
+
+export const ProfileContext = createContext<Profile | null>(null);
+
+/** Built from the signed-in session. The hidden password address is never shown. */
+export async function getProfile(member: { memberId: string; role: string }): Promise<Profile> {
+  const { data } = await supabase.auth.getSession();
+  const user = data.session?.user;
+  const google = user ? googleIdentity(user)?.identity_data : undefined;
+  const address = String(google?.email ?? user?.email ?? '');
+  return {
+    ...member,
+    name: String(google?.full_name ?? user?.user_metadata.full_name ?? member.memberId),
+    email: address && !address.endsWith('.invalid') ? address : null,
+    avatar: google?.avatar_url ?? user?.user_metadata.avatar_url,
+  };
 }

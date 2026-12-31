@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getAccount, linkError, linkGoogle, signOutWorkspace, type Account } from '../lib/workspaceAuth';
+import { getAccount, linkError, linkGoogle, type Account } from '../lib/workspaceAuth';
 
 const button = 'min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 
@@ -9,12 +9,6 @@ export const GoogleLink: React.FC = () => {
   const [busy, setBusy] = useState(false);
   useEffect(() => void getAccount().then(setAccount), []);
   if (!account) return null;
-
-  const signOut = () => {
-    const warning = 'You have not linked Google, so you will need a new invite code to get back in. Sign out?';
-    if (account.codeOnly && !window.confirm(warning)) return;
-    void signOutWorkspace();
-  };
 
   return (
     <section className="mt-6 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -40,7 +34,6 @@ export const GoogleLink: React.FC = () => {
           {busy ? 'Opening Google…' : 'Link Google account'}
         </button>
       )}
-      <button type="button" className={button} onClick={signOut}>Sign out</button>
     </section>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { createPassword, signInWithPassword, startSession, signInWithCode, signInWithGoogle, signOutWorkspace } from './lib/workspaceAuth';
+import { createPassword, signInWithPassword, getProfile, ProfileContext, type Profile, startSession, signInWithCode, signInWithGoogle, signOutWorkspace } from './lib/workspaceAuth';
 
 // An example split, to show what the app does before anyone signs in.
 const SHARES = [
@@ -23,6 +23,7 @@ const field =
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<'loading' | 'out' | 'setup' | 'in'>('loading');
   const [error, setError] = useState('');
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [busy, setBusy] = useState(false);
   const [useCode, setUseCode] = useState(false);
   const [code, setCode] = useState('');
@@ -54,7 +55,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   useEffect(
     () =>
       startSession(
-        () => setState('in'),
+        (member) =>
+          void getProfile(member).then((next) => {
+            setProfile(next);
+            setState('in');
+          }),
         (message) => {
           setState('out');
           setBusy(false);
@@ -68,7 +73,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     []
   );
 
-  if (state === 'in') return <>{children}</>;
+  if (state === 'in') return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
 
   return (
     <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-white lg:grid-cols-[1.1fr_1fr] lg:grid-rows-1">
@@ -116,7 +121,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           {error && (
             <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm leading-relaxed text-red-800">
               <p>{error}</p>
-              <button className="mt-2 min-h-11 font-semibold underline underline-offset-4" onClick={() => void signOutWorkspace()}>
+              <button className="mt-2 min-h-11 font-semibold underline underline-offset-4" onClick={() => signOutWorkspace().catch(() => setError('Could not sign out. Try again.'))}>
                 Use another account
               </button>
             </div>

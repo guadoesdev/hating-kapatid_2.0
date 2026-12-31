@@ -132,6 +132,8 @@ async function bootstrap() {
   app.use(express.json({ limit: '12mb' }));
   // Before the member check: the caller is not a member until the code is accepted.
   app.post('/api/auth/redeem', redeemInvite);
+  // Before the member check, so removed members can still clear their cookie.
+  app.post('/api/logout', (_req, res) => void res.clearCookie('hk_session', { path: '/api' }).status(204).end());
   app.use('/api', requireMember);
   app.post('/api/account/password', setPassword);
   app.get('/api/admin/invites', adminOnly, listInvites);

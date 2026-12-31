@@ -1,4 +1,5 @@
 import React from 'react';
+import { ProfileMenu } from './ProfileMenu';
 
 export type ActiveTab =
   | 'portfolios'
@@ -35,7 +36,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-      <div className="flex h-14 items-center justify-between gap-4 px-4 lg:gap-8 lg:px-6">
+      <div className="flex h-14 items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4 lg:gap-8 lg:px-6">
         {/* Zone 1: Single text element wordmark */}
         <div className="flex items-center gap-3 shrink-0">
           <button
@@ -66,7 +67,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               e.preventDefault();
               onSelectTab('portfolios');
             }}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             HatingKapatid
           </a>
@@ -75,7 +76,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Zone 2: Clean single-line navigation links (desktop) */}
         <nav
           aria-label="Workspace sections"
-          className="hidden md:flex items-center gap-5 lg:gap-6"
+          className="hidden lg:flex items-center gap-6"
         >
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
@@ -110,15 +111,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Create a new household portfolio"
             className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0 sm:px-4 sm:text-sm"
           >
-            Create New Portfolio
+            <span className="hidden lg:inline">Create New Portfolio</span>
+            <span className="sm:hidden">New</span>
+            <span className="hidden sm:inline lg:hidden">New portfolio</span>
           </button>
+          <ProfileMenu />
         </div>
       </div>
 
       {/* Compact mobile section tabs */}
       <nav
         aria-label="Mobile workspace sections"
-        className="flex h-10 items-center justify-between border-t border-slate-100 px-2 md:hidden"
+        className="flex h-10 items-center justify-between border-t border-slate-100 px-2 lg:hidden"
       >
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
