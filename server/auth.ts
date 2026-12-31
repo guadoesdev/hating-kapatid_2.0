@@ -12,17 +12,34 @@ function supabase(): SupabaseClient {
 // The creator in the seed data. ADMIN_EMAIL always signs in as this member.
 const ADMIN_MEMBER_ID = 'sib-mara';
 
-/** Everyone else needs a row in the household_members table. */
-async function memberId(email: string): Promise<string | undefined> {
-  const address = email.toLowerCase();
-  if (address === process.env.ADMIN_EMAIL?.trim().toLowerCase()) return ADMIN_MEMBER_ID;
-  const { data, error } = await supabase()
-    .from('household_members')
-    .select('member_id')
-    .eq('email', address)
-    .maybeSingle();
-  if (error) console.error('[auth] member lookup failed:', error.message);
-  return data?.member_id;
+export interface Member {
+  memberId: string;
+  role: 'admin' | 'member';
+}
+
+/**
+ * Members are identified by Supabase user ID. A verified Google email is used only
+ * to attach a user ID to the row the admin created for that address.
+ */
+async function findMember(userId: string, googleEmail?: string): Promise<Member | undefined> {
+  const email = googleEmail?.toLowerCase();
+  if (email && email === process.env.ADMIN_EMAIL?.trim().toLowerCase()) {
+    return { memberId: ADMIN_MEMBER_ID, role: 'admin' };
+  }
+  const table = () => supabase().from('household_members');
+  const columns = 'id, member_id, role, status, user_id';
+  let { data, error } = await table().select(columns).eq('user_id', userId).maybeSingle();
+  if (!data && !error && email) {
+    ({ data, error } = await table().select(columns).eq('email', email).maybeSingle());
+    if (data?.status === 'active' && data.user_id !== userId) {
+      ({ error } = await table().update({ user_id: userId }).eq('id', data.id));
+    }
+  }
+  if (error) {
+    console.error('[auth] member lookup failed:', error.message);
+    return;
+  }
+  if (data?.status === 'active') return { memberId: data.member_id, role: data.role };
 }
 
 function cookieToken(req: express.Request): string | undefined {
@@ -36,20 +53,26 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
     ? header.slice(7)
     : req.method === 'GET' ? cookieToken(req) : undefined;
   if (!token) return res.status(401).json({ error: 'Please sign in with Google.' });
-  let email: string;
+  let userId: string;
+  let googleEmail: string | undefined;
   try {
     // Supabase checks the signature, expiry and that the user still exists.
     const { data, error } = await supabase().auth.getUser(token);
     const user = data.user;
-    if (error || !user?.email || !user.email_confirmed_at || !user.app_metadata.providers?.includes('google')) {
-      throw new Error('rejected');
+    if (error || !user) throw new Error('rejected');
+    userId = user.id;
+    if (user.email && user.email_confirmed_at && user.app_metadata.providers?.includes('google')) {
+      googleEmail = user.email;
     }
-    email = user.email;
   } catch {
     return res.status(401).json({ error: 'Your session is invalid or expired. Sign in again.' });
   }
-  const id = await memberId(email);
-  if (!id) return res.status(403).json({ error: `${email} is not a member of this household.` });
+  const member = await findMember(userId, googleEmail);
+  if (!member) {
+    return res.status(403).json({ error: `${googleEmail ?? 'This account'} is not a member of this household.` });
+  }
+  res.locals.member = member;
+  const id = member.memberId;
   // Never trust the identity the browser sends.
   if (req.method !== 'GET') req.body = { ...req.body, actingSiblingId: id, senderId: id };
   if (req.path === '/session') {
@@ -60,7 +83,7 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
       path: '/api',
       maxAge: 60 * 60 * 1000,
     });
-    return res.json({ memberId: id });
+    return res.json(member);
   }
   next();
 };
