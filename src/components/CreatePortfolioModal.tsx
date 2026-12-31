@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
+import { ProfileContext } from '../lib/workspaceAuth';
 import { getDefaultNextCycleDate } from '../../shared/ledger';
 import type { PortfolioFrequency, SiblingMember } from '../../shared/types';
 
@@ -52,6 +53,23 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
   const [members, setMembers] = useState<SiblingMember[]>(DEFAULT_MEMBERS);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const profile = useContext(ProfileContext);
+
+  // List yourself first: whoever creates the portfolio is its bill lead.
+  useEffect(() => {
+    if (!open || !profile) return;
+    const self = DEFAULT_MEMBERS.find((m) => m.id === profile.memberId) ?? {
+      id: profile.memberId,
+      name: profile.name,
+      nickname: profile.name,
+      email: profile.email ?? '',
+      role: 'member' as const,
+    };
+    setMembers([
+      { ...self, role: 'creator' },
+      ...DEFAULT_MEMBERS.filter((m) => m.id !== self.id).map((m) => ({ ...m, role: 'member' as const })),
+    ]);
+  }, [open, profile]);
 
   if (!open) return null;
 
@@ -313,7 +331,7 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
                     className="sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                   />
                   <span className="sm:col-span-2 flex items-center text-xs text-slate-500">
-                    {idx === 0 ? 'Creator' : 'Sibling'}
+                    {idx === 0 ? 'Bill lead (you)' : 'Sibling'}
                   </span>
                 </div>
               ))}

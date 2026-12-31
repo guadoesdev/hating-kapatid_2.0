@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import type { User } from './lib/workspaceAuth';
 import { getDefaultNearingDeadlinePortfolio } from '../shared/ledger';
 import type { AppDatabase, KnowledgeDoc } from '../shared/types';
@@ -31,6 +31,7 @@ import { LedgerPanel } from './components/LedgerPanel';
 import { PortfoliosPanel } from './components/PortfoliosPanel';
 import { ReferralRegisterModal } from './components/ReferralRegisterModal';
 import { Sidebar } from './components/Sidebar';
+import { ProfileContext } from './lib/workspaceAuth';
 import { TopBar, type ActiveTab } from './components/TopBar';
 
 export default function App() {
@@ -126,10 +127,14 @@ export default function App() {
     }
   }, [activePortfolio, actingSiblingId]);
 
+  // You act as yourself unless the server allows switching.
+  const profile = useContext(ProfileContext);
+  const actingId = profile && !profile.canSwitch ? profile.memberId : actingSiblingId;
   const actingSibling =
-    activePortfolio?.members.find((m) => m.id === actingSiblingId) ??
-    activePortfolio?.members[0] ??
-    null;
+    activePortfolio?.members.find((m) => m.id === actingId) ??
+    (activePortfolio && profile
+      ? { ...activePortfolio.members[0]!, id: profile.memberId, name: profile.name, nickname: profile.name, role: 'member' as const }
+      : null);
 
   const pendingReviewCount =
     db && activePortfolio
@@ -382,6 +387,15 @@ export default function App() {
             actingSiblingId={actingSibling.id}
             onSelectPortfolio={handleSelectPortfolio}
             onSelectActingSibling={setActingSiblingId}
+            canSwitchMember={Boolean(profile?.canSwitch)}
+            actingName={actingSibling.nickname}
+            actingRole={
+              actingSibling.id === activePortfolio.creatorId
+                ? 'Bill lead (creator) of this portfolio'
+                : activePortfolio.members.some((m) => m.id === actingSibling.id)
+                  ? 'Sibling in this portfolio'
+                  : 'Not a member of this portfolio'
+            }
             onOpenRegisterModal={(prefill) => {
               setRegisterPrefill(prefill ?? {});
               setRegisterModalOpen(true);

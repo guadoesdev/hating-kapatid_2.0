@@ -203,6 +203,14 @@ async function bootstrap() {
         }
       }
 
+      const db = await loadDb();
+      // Whoever creates a portfolio is its bill lead, listed first.
+      const leadId = String((req.body as { actingSiblingId?: string }).actingSiblingId);
+      const roster = Array.isArray(body.members) ? body.members : [];
+      const known = db.portfolios.flatMap((p) => p.members).find((m) => m.id === leadId);
+      const lead = roster.find((m) => m.id === leadId) ?? known ?? { id: leadId, name: leadId, nickname: leadId, email: '', role: 'creator' as const };
+      body.members = [lead, ...roster.filter((m) => m.id !== leadId)];
+
       const members: SiblingMember[] =
         Array.isArray(body.members) && body.members.length > 0
           ? body.members.map((m, idx) => ({
@@ -211,7 +219,7 @@ async function bootstrap() {
             nickname: (m.nickname || m.name || '').trim() || `Sibling ${idx + 1}`,
             email: (m.email || '').trim(),
             role:
-              idx === 0 || m.role === 'creator'
+              idx === 0
                 ? ('creator' as const)
                 : ('member' as const),
           }))
@@ -237,7 +245,6 @@ async function bootstrap() {
         createdAt: new Date().toISOString(),
       };
 
-      const db = await loadDb();
       db.portfolios.unshift(portfolio);
 
       const frequencyNote =

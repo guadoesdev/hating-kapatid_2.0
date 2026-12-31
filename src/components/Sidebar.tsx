@@ -18,6 +18,9 @@ interface SidebarProps {
   actionLogs: AgentActionLog[];
   activePortfolioId: string;
   actingSiblingId: string;
+  canSwitchMember: boolean;
+  actingName: string;
+  actingRole: string;
   onSelectPortfolio: (id: string) => void;
   onSelectActingSibling: (siblingId: string) => void;
   onOpenRegisterModal: (prefill?: { code?: string; email?: string }) => void;
@@ -31,6 +34,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   actionLogs,
   activePortfolioId,
   actingSiblingId,
+  canSwitchMember,
+  actingName,
+  actingRole,
   onSelectPortfolio,
   onSelectActingSibling,
   onOpenRegisterModal,
@@ -168,27 +174,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sibling Role / Perspective Switcher */}
       <div className="border-t border-slate-200 bg-slate-50/70 p-4">
-        <label
-          htmlFor="acting-sibling-select"
-          className="block text-xs font-medium text-slate-600"
-        >
-          Acting As Household Member
-        </label>
-        <select
-          id="acting-sibling-select"
-          value={actingSiblingId}
-          onChange={(e) => onSelectActingSibling(e.target.value)}
-          className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
-        >
-          {members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.nickname} ({m.role === 'creator' ? 'Bill Lead / Creator' : 'Sibling'})
-            </option>
-          ))}
-        </select>
-        <p className="mt-1.5 text-xs text-slate-500">
-          Switch profiles to test sibling submissions, Q&amp;A, and creator approvals.
-        </p>
+        {canSwitchMember ? (
+          <>
+            <label
+              htmlFor="acting-sibling-select"
+              className="block text-xs font-medium text-slate-600"
+            >
+              Acting As Household Member
+            </label>
+            <select
+              id="acting-sibling-select"
+              value={actingSiblingId}
+              onChange={(e) => onSelectActingSibling(e.target.value)}
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.nickname} ({m.role === 'creator' ? 'Bill Lead / Creator' : 'Sibling'})
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Switch profiles to test sibling submissions, Q&amp;A, and creator approvals.
+            </p>
+          </>
+        ) : (
+          <p className="text-xs text-slate-600">
+            Signed in as <span className="font-semibold text-slate-900">{actingName}</span>
+            <span className="mt-1 block font-medium text-teal-800">{actingRole}</span>
+          </p>
+        )}
         <button
           type="button"
           onClick={() => {

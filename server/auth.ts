@@ -77,8 +77,14 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
   res.locals.userId = userId;
   res.locals.anonymous = anonymous;
   const id = member.memberId;
-  // Never trust the identity the browser sends.
-  if (req.method !== 'GET') req.body = { ...req.body, actingSiblingId: id, senderId: id };
+  // Never trust the identity the browser sends, except from the admin while the
+  // demo member switcher is enabled.
+  const canSwitch = member.role === 'admin' && process.env.ENABLE_MEMBER_SWITCHER === 'true';
+  if (req.method !== 'GET') {
+    const chosen = canSwitch ? req.body?.actingSiblingId ?? req.body?.senderId : undefined;
+    const acting = typeof chosen === 'string' && chosen ? chosen : id;
+    req.body = { ...req.body, actingSiblingId: acting, senderId: acting };
+  }
   if (req.path === '/session') {
     res.cookie('hk_session', token, {
       httpOnly: true,
@@ -87,7 +93,7 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
       path: '/api',
       maxAge: 60 * 60 * 1000,
     });
-    return res.json(member);
+    return res.json({ ...member, canSwitch });
   }
   next();
 };

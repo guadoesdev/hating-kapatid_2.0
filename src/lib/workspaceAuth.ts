@@ -247,6 +247,7 @@ export async function signOutWorkspace(): Promise<void> {
 }
 
 export interface Profile {
+  canSwitch?: boolean;
   memberId: string;
   role: string;
   name: string;

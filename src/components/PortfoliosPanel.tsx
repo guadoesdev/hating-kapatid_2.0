@@ -687,7 +687,7 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
             </h3>
             {!isRetired && !isCreator && (
               <span className="text-xs text-slate-500">
-                Viewing as {actingSibling.nickname} · Switch to Creator to add bills or retire
+                Only the portfolio creator can add bills or retire
               </span>
             )}
           </div>
