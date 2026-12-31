@@ -97,3 +97,20 @@ export const securityHeaders: express.RequestHandler = (_req, res, next) => {
   });
   next();
 };
+
+/** Email addresses of members who signed in or were added by Google address. */
+export async function memberEmails(): Promise<Map<string, string>> {
+  const { data } = await supabase().from('household_members').select('member_id, email, user_id').eq('status', 'active');
+  const emails = new Map<string, string>();
+  await Promise.all(
+    (data ?? []).map(async (row) => {
+      let email: string | undefined = row.email ?? undefined;
+      if (!email && row.user_id) {
+        const { data: found } = await supabase().auth.admin.getUserById(row.user_id);
+        email = found.user?.identities?.find((i) => i.provider === 'google')?.identity_data?.email;
+      }
+      if (email) emails.set(row.member_id, email);
+    })
+  );
+  return emails;
+}

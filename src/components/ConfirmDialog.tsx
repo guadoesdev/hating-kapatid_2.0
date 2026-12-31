@@ -5,6 +5,7 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   details?: string[];
+  children?: React.ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
   variant?: 'primary' | 'danger';
@@ -19,6 +20,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   title,
   description,
   details,
+  children,
   confirmLabel,
   cancelLabel = 'Cancel',
   variant = 'primary',
@@ -77,6 +79,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             ))}
           </ul>
         )}
+        {children}
         {error && (
           <p
             role="alert"

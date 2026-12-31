@@ -158,12 +158,9 @@ export async function runScopedGmailCrossCheck(
           checked: true,
           matched: true,
           checkedAt,
-          matchedSubject: safeSubject,
-          matchedSender: safeSender,
-          matchedDate: date,
           matchedAmount: extracted.amount ?? bill?.totalExpectedAmount ?? null,
           matchedReference: matchedRef,
-          summaryNote: `Matched payment confirmation email from ${safeSender} (${safeSubject}).`,
+          summaryNote: 'A matching payment confirmation was found.',
         };
       }
     }
@@ -187,6 +184,26 @@ export async function runScopedGmailCrossCheck(
   }
 }
 
+type NudgeText = Record<'toName' | 'portfolioTitle' | 'amountFormatted' | 'dueDate' | 'paymentInstructions', string>;
+
+export function buildNudgeEmail({ toName, portfolioTitle, amountFormatted, dueDate, paymentInstructions }: NudgeText) {
+  const subject = `[HatingKapatid] Gentle reminder: ${portfolioTitle} (${amountFormatted})`;
+  const body = [
+    `Hi ${toName},`,
+    '',
+    `Just a quick, friendly household reminder for "${portfolioTitle}".`,
+    `Remaining share: ${amountFormatted}`,
+    `Due focus: ${dueDate}`,
+    '',
+    `Payment instructions: ${paymentInstructions}`,
+    '',
+    'Once paid, just drop your screenshot or text confirmation in the HatingKapatid portfolio chat.',
+    '',
+    '— HatingKapatid ("Walang tampuhan sa bayarin")',
+  ].join('\r\n');
+  return { subject, body };
+}
+
 export async function sendGmailNudgeEmail(params: {
   accessToken: string;
   toEmail: string;
@@ -206,20 +223,7 @@ export async function sendGmailNudgeEmail(params: {
     paymentInstructions,
   } = params;
 
-  const subject = `[HatingKapatid] Gentle reminder: ${portfolioTitle} (${amountFormatted})`;
-  const body = [
-    `Hi ${toName},`,
-    '',
-    `Just a quick, friendly household reminder for "${portfolioTitle}".`,
-    `Remaining share: ${amountFormatted}`,
-    `Due focus: ${dueDate}`,
-    '',
-    `Payment instructions: ${paymentInstructions}`,
-    '',
-    'Once paid, just drop your screenshot or text confirmation in the HatingKapatid portfolio chat.',
-    '',
-    '— HatingKapatid ("Walang tampuhan sa bayarin")',
-  ].join('\r\n');
+  const { subject, body } = buildNudgeEmail(params);
 
   const rawMessage = [
     `To: ${toEmail}`,

@@ -1,3 +1,4 @@
+import { NudgePreview, OwnInboxCheck } from './GmailActions';
 import React, { useEffect, useState } from 'react';
 import {
   calculatePortfolioLedger,
@@ -694,10 +695,12 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                             }
                           >
                             {sub.emailCheck.matched
-                              ? `Email Matched (${sub.emailCheck.matchedSender ?? 'Verified receipt'})`
+                              ? 'Email Matched'
                               : sub.emailCheck.summaryNote}
                           </span>
                         </div>
+
+                        {canReview && <OwnInboxCheck submissionId={sub.id} />}
 
                         {sub.flagReasons.length > 0 && (
                           <div className="mt-2.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
@@ -937,7 +940,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
               `${s.nickname}: ${formatCurrency(s.remainingIncludingPending, portfolio.currency)} remaining`
           ),
           workspaceConnected
-            ? 'Gmail connected: Will also send reminder emails if available.'
+            ? 'Gmail connected: emails go from your Gmail when you confirm.'
             : 'Gmail not connected: Reminder will be posted to the portfolio chat.',
         ]}
         confirmLabel={
@@ -948,7 +951,11 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
         busy={nudging}
         onConfirm={() => void handleConfirmNudge()}
         onCancel={() => setNudgeModalOpen(false)}
-      />
+      >
+        {nudgeModalOpen && (
+          <NudgePreview portfolioId={portfolio.id} withEmail={workspaceConnected && nudgeWithEmail} />
+        )}
+      </ConfirmDialog>
 
       <CreateBillModal
         open={createBillOpen}

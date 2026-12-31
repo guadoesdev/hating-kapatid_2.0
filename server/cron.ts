@@ -12,7 +12,7 @@ import type {
   ChatMessage,
   Portfolio,
 } from '../shared/types';
-import { sendGmailNudgeEmail } from './gmailTool';
+import { buildNudgeEmail, sendGmailNudgeEmail } from './gmailTool';
 import { loadDb, saveDb } from './store';
 
 export interface NudgeExecutionSummary {
@@ -119,6 +119,8 @@ export async function runNudgeForPortfolio(params: {
   source: 'manual' | 'daily_cron';
   workspaceAccessToken?: string | null;
   sendEmails?: boolean;
+  emails?: Map<string, string>;
+  preview?: { name: string; email: string | null; subject: string; body: string }[];
 }): Promise<{
   nudgesSent: number;
   emailsSent: number;
@@ -154,10 +156,21 @@ export async function runNudgeForPortfolio(params: {
     let channel: 'chat' | 'chat+email' = 'chat';
     const remainingText = formatCurrency(sib.remainingIncludingPending, portfolio.currency);
 
-    if (sendEmails && workspaceAccessToken && sib.email && !sib.email.endsWith('.local')) {
+    const known = params.emails?.get(sib.siblingId) ?? sib.email;
+    const email = known && !known.endsWith('.local') ? known : null;
+    if (params.preview) {
+      params.preview.push({
+        name: sib.nickname,
+        email,
+        ...buildNudgeEmail({ toName: sib.nickname, portfolioTitle: portfolio.title, amountFormatted: remainingText, dueDate: dueBillsLabel, paymentInstructions: combinedInstructions }),
+      });
+      continue;
+    }
+
+    if (sendEmails && workspaceAccessToken && email) {
       const emailRes = await sendGmailNudgeEmail({
         accessToken: workspaceAccessToken,
-        toEmail: sib.email,
+        toEmail: email,
         toName: sib.nickname,
         portfolioTitle: portfolio.title,
         amountFormatted: remainingText,
@@ -185,6 +198,8 @@ export async function runNudgeForPortfolio(params: {
     db.actionLogs.push(log);
     createdLogs.push(log);
   }
+
+  if (params.preview) return { nudgesSent: 0, emailsSent: 0, logs: [] };
 
   const namesList = eligible
     .map(

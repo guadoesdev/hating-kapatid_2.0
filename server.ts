@@ -26,7 +26,8 @@ import type {
 } from './shared/types';
 import { adminOnly, createInvite, listInvites, revokeInvite } from './server/invites';
 import { redeemInvite } from './server/redeem';
-import { requireMember, securityHeaders } from './server/auth';
+import { runScopedGmailCrossCheck } from './server/gmailTool';
+import { memberEmails, requireMember, securityHeaders } from './server/auth';
 import { processPortfolioChatMessage } from './server/agent';
 import {
   generateNextCycleInDb,
@@ -961,6 +962,38 @@ async function bootstrap() {
     return res.status(201).json({ doc, db });
   });
 
+  // What tapping Send would do. Changes nothing.
+  app.get('/api/portfolios/:id/nudge-preview', async (req, res) => {
+    const db = await loadDb();
+    const portfolio = db.portfolios.find((p) => p.id === req.params.id);
+    if (!portfolio || res.locals.member.memberId !== portfolio.creatorId) {
+      return res.status(403).json({ error: 'Only the Portfolio Creator can nudge.' });
+    }
+    const preview: { name: string; email: string | null; subject: string; body: string }[] = [];
+    await runNudgeForPortfolio({ db, portfolioId: portfolio.id, source: 'manual', emails: await memberEmails(), preview });
+    res.json(preview);
+  });
+
+  // The creator searches their own inbox for an incoming payment. Nothing is stored.
+  app.post('/api/submissions/:id/cross-check', async (req, res) => {
+    const db = await loadDb();
+    const submission = db.submissions.find((s) => s.id === req.params.id);
+    const portfolio = db.portfolios.find((p) => p.id === submission?.portfolioId);
+    if (!submission || !portfolio || res.locals.member.memberId !== portfolio.creatorId) {
+      return res.status(403).json({ error: 'Only the Portfolio Creator can check this.' });
+    }
+    const accessToken = getGoogleAccessToken(req);
+    if (!accessToken) return res.status(400).json({ error: 'Connect Gmail in Connectors first.' });
+    const result = await runScopedGmailCrossCheck({
+      accessToken,
+      portfolio,
+      extracted: { ...submission.extracted },
+      bill: portfolio.bills.find((b) => b.id === submission.billId),
+      payerName: submission.siblingName,
+    });
+    res.json({ matched: result.matched, note: result.summaryNote });
+  });
+
   // Manual Creator "Nudge Unpaid" button
   app.post('/api/portfolios/:id/nudge', async (req, res) => {
     const db = await loadDb();
@@ -986,7 +1019,9 @@ async function bootstrap() {
     }
 
     const token = getGoogleAccessToken(req);
+    const emails = await memberEmails();
     const result = await runNudgeForPortfolio({
+      emails,
       db,
       portfolioId: portfolio.id,
       source: 'manual',
@@ -1008,8 +1043,7 @@ async function bootstrap() {
   // Trigger Daily 9:00 AM Reminder Cron manually or for verification
   app.post('/api/cron/daily-reminders', async (req, res) => {
     const token = getGoogleAccessToken(req);
-    const body = (req.body ?? {}) as { sendEmails?: boolean };
-    const summary = await runDailyReminderCron(token, Boolean(body.sendEmails));
+    const summary = await runDailyReminderCron(token, false) // Emails go out only from the previewed Send.;
     const db = await loadDb();
     return res.json({ summary, db });
   });
