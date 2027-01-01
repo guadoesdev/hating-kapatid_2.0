@@ -1,3 +1,4 @@
+import { ParticipantPicker, useDirectory } from './Household';
 import React, { useEffect, useState } from 'react';
 import { getDefaultNextCycleDate } from '../../shared/ledger';
 import type {
@@ -52,6 +53,7 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
   const [members, setMembers] = useState<SiblingMember[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const people = useDirectory();
 
   useEffect(() => {
     if (!open || !portfolio) return;
@@ -82,7 +84,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
 
   if (!open || !portfolio) return null;
 
-  const existingMemberIds = new Set(portfolio.members.map((m) => m.id));
 
   const handleFrequencyChange = (nextFreq: PortfolioFrequency) => {
     setFrequency(nextFreq);
@@ -101,10 +102,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
     setMembers((prev) =>
       prev.map((m, i) => (i !== idx ? m : { ...m, [field]: value }))
     );
-  };
-
-  const handleRemoveNewMember = (memberId: string) => {
-    setMembers((prev) => prev.filter((m) => m.id !== memberId));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -297,35 +294,31 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
               <span className="text-xs font-semibold text-slate-900">
                 Sibling Roster ({members.length})
               </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setMembers((prev) => [
-                    ...prev,
-                    {
-                      id: `sib-${Date.now()}-${prev.length}`,
-                      name: '',
-                      nickname: '',
-                      email: '',
-                      role: 'member',
-                    },
-                  ])
-                }
-                className="text-xs font-medium text-teal-800 hover:underline"
-              >
-                + Add Sibling
-              </button>
             </div>
+
+            <ParticipantPicker
+              people={people}
+              selected={members}
+              leadId={portfolio.creatorId}
+              onToggle={(person, included) =>
+                setMembers((prev) =>
+                  included
+                    ? [...prev, portfolio.members.find((m) => m.id === person.id) ??
+                        { id: person.id, name: person.name, nickname: person.name, email: '', role: 'member' }]
+                    : prev.filter((m) => m.id !== person.id)
+                )
+              }
+            />
 
             <div className="space-y-3">
               {members.map((m, idx) => {
-                const isNewUnsaved = !existingMemberIds.has(m.id);
                 return (
                   <div key={m.id} className="space-y-1">
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                       <input
                         type="text"
                         placeholder="Full name"
+                        readOnly
                         aria-label={`Sibling ${idx + 1} full name`}
                         value={m.name}
                         onChange={(e) =>
@@ -337,6 +330,7 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
                       <input
                         type="text"
                         placeholder="Nickname"
+                        readOnly
                         aria-label={`Sibling ${idx + 1} nickname`}
                         value={m.nickname}
                         onChange={(e) =>
@@ -357,16 +351,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
                       />
                       <div className="sm:col-span-2 flex items-center justify-between text-xs text-slate-500">
                         <span>{m.id === portfolio.creatorId ? 'Creator' : 'Sibling'}</span>
-                        {isNewUnsaved && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveNewMember(m.id)}
-                            aria-label={`Remove ${m.nickname || `sibling ${idx + 1}`}`}
-                            className="text-red-700 hover:underline"
-                          >
-                            Remove
-                          </button>
-                        )}
                       </div>
                     </div>
                     <EmailRegistrationControl

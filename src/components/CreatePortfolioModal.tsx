@@ -1,6 +1,6 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { ProfileContext } from '../lib/workspaceAuth';
-import { useDirectory } from './Household';
+import { ParticipantPicker, useDirectory } from './Household';
 import { getDefaultNextCycleDate } from '../../shared/ledger';
 import type { PortfolioFrequency, SiblingMember } from '../../shared/types';
 
@@ -240,16 +240,14 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
 
           <fieldset className="border-t border-slate-200 pt-4">
             <legend className="text-sm font-semibold text-slate-900">Participants ({members.length})</legend>
-            <p className="mb-2 text-xs text-slate-500">Only these people can see this portfolio.</p>
-            {people.map((p) => (
-              <label key={p.id} className="flex min-h-10 items-center gap-2 text-sm">
-                <input type="checkbox" checked={members.some((m) => m.id === p.id)} disabled={p.id === profile?.memberId}
-                  onChange={(e) => setMembers((list) => e.target.checked
-                    ? [...list, { id: p.id, name: p.name, nickname: p.name, email: '', role: 'member' }]
-                    : list.filter((m) => m.id !== p.id))} />
-                {p.name}{p.id === profile?.memberId && ' (you, bill lead)'}
-              </label>
-            ))}
+            <ParticipantPicker
+              people={people}
+              selected={members}
+              leadId={profile?.memberId ?? ''}
+              onToggle={(p, included) => setMembers((list) => included
+                ? [...list, { id: p.id, name: p.name, nickname: p.name, email: '', role: 'member' }]
+                : list.filter((m) => m.id !== p.id))}
+            />
           </fieldset>
 
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">

@@ -396,15 +396,6 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
               ? ` — ${portfolio.bills.find((b) => b.id === effectiveBillFilter)?.title}`
               : ' (Portfolio Total)'}
           </h2>
-          {isCreator && !isRetired && (
-            <button
-              type="button"
-              onClick={() => setShowAddSibling((v) => !v)}
-              className="text-xs font-medium text-teal-800 hover:underline whitespace-nowrap shrink-0"
-            >
-              {showAddSibling ? 'Cancel' : '+ Add Sibling'}
-            </button>
-          )}
         </div>
 
         {showAddSibling && isCreator && !isRetired && (

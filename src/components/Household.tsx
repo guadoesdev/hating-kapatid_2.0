@@ -72,3 +72,23 @@ export const Participants: React.FC<{
     </details>
   );
 };
+
+/** Checkbox roster used when creating and editing a portfolio. The lead cannot be removed. */
+export const ParticipantPicker: React.FC<{
+  people: Person[];
+  selected: Person[];
+  leadId: string;
+  onToggle: (person: Person, included: boolean) => void;
+}> = ({ people, selected, leadId, onToggle }) => (
+  <div className="mb-3">
+    <p className="mb-1 text-xs text-slate-500">Only ticked siblings can see this portfolio.</p>
+    {[...selected, ...people.filter((p) => !selected.some((s) => s.id === p.id))].map((p) => (
+      <label key={p.id} className="flex min-h-10 items-center gap-2 text-sm text-slate-800">
+        <input type="checkbox" disabled={p.id === leadId}
+          checked={selected.some((s) => s.id === p.id)}
+          onChange={(e) => onToggle(p, e.target.checked)} />
+        {p.name || p.id}{p.id === leadId && ' (bill lead)'}
+      </label>
+    ))}
+  </div>
+);
