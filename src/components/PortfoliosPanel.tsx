@@ -41,7 +41,6 @@ interface PortfoliosPanelProps {
   actingSibling: SiblingMember;
   workspaceConnected: boolean;
   onDbUpdate: (db: AppDatabase) => void;
-  onOpenRegisterModal: (prefill: { code?: string; email?: string }) => void;
   onSelectPortfolio: (id: string) => void;
   onOpenNewBillModal: () => void;
   onEditPortfolio: (
@@ -98,7 +97,6 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
   actingSibling,
   workspaceConnected,
   onDbUpdate,
-  onOpenRegisterModal,
   onSelectPortfolio,
   onOpenNewBillModal,
   onEditPortfolio,
@@ -900,7 +898,6 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
         referralInvites={referralInvites}
         workspaceConnected={workspaceConnected}
         onDbUpdate={onDbUpdate}
-        onOpenRegisterModal={onOpenRegisterModal}
         onClose={() => setEditDialogOpen(false)}
         onSave={handleSaveEditPortfolio}
       />

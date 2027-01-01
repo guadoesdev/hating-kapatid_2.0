@@ -9,7 +9,6 @@ import type {
   RegisteredAccount,
   SiblingMember,
 } from '../../shared/types';
-import { EmailRegistrationControl } from './EmailRegistrationControl';
 
 export interface EditPortfolioPayload {
   title: string;
@@ -28,7 +27,6 @@ interface EditPortfolioModalProps {
   referralInvites: ReferralInvite[];
   workspaceConnected: boolean;
   onDbUpdate: (db: AppDatabase) => void;
-  onOpenRegisterModal: (prefill: { code?: string; email?: string }) => void;
   onClose: () => void;
   onSave: (portfolioId: string, payload: EditPortfolioPayload) => Promise<void>;
 }
@@ -41,7 +39,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
   referralInvites,
   workspaceConnected,
   onDbUpdate,
-  onOpenRegisterModal,
   onClose,
   onSave,
 }) => {
@@ -354,20 +351,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
                         <span>{m.id === portfolio.creatorId ? 'Creator' : 'Sibling'}</span>
                       </div>
                     </div>
-                    <EmailRegistrationControl
-                      email={m.email}
-                      recipientName={m.nickname || m.name}
-                      portfolioId={portfolio.id}
-                      actingSiblingId={actingSiblingId}
-                      isCreator={actingSiblingId === portfolio.creatorId}
-                      isRetired={Boolean(portfolio.retired)}
-                      registeredAccounts={registeredAccounts}
-                      referralInvites={referralInvites}
-                      workspaceConnected={workspaceConnected}
-                      onDbUpdate={onDbUpdate}
-                      onOpenRegisterModal={onOpenRegisterModal}
-                      testIdPrefix={`edit-member-email-${m.id}`}
-                    />
                   </div>
                 );
               })}

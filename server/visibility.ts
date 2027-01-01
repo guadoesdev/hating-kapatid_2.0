@@ -2,6 +2,7 @@ import type express from 'express';
 import { supabase } from './auth';
 import { loadDb } from './store';
 
+// Old referral records stay in the database but are never sent to the browser.
 const SCOPED = ['submissions', 'messages', 'knowledgeDocs', 'actionLogs', 'registeredAccounts', 'referralInvites'] as const;
 
 /** Household members who can be picked as participants. */
@@ -44,14 +45,12 @@ export const guardPortfolios: express.RequestHandler = async (req, res, next) =>
       req.body.members = req.body.members.map((m: any) => ({ ...m, name: names.get(m.id), nickname: names.get(m.id) }));
     }
     const scoped = ['portfolios', 'submissions', 'bills', 'uploads'].includes(area!) && key;
-    const referral = area === 'invites' && req.method === 'POST';
-    if (!scoped && !referral) return next();
+    if (!scoped) return next();
 
     const db = await loadDb();
     const mine = visibleTo(db, viewer);
     const found =
-      referral ? mine.portfolios.some((p: any) => p.id === req.body?.portfolioId)
-      : area === 'portfolios' ? mine.portfolios.some((p: any) => p.id === key)
+      area === 'portfolios' ? mine.portfolios.some((p: any) => p.id === key)
       : area === 'submissions' ? mine.submissions.some((s: any) => s.id === key)
       : area === 'bills' ? mine.portfolios.some((p: any) => p.bills.some((b: any) => b.id === key))
       : SCOPED.some((c) => JSON.stringify(mine[c]).includes(`/api/uploads/${key}"`));

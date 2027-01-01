@@ -22,7 +22,6 @@ import type {
 } from '../../shared/types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CreateBillModal } from './CreateBillModal';
-import { EmailRegistrationControl } from './EmailRegistrationControl';
 
 interface LedgerPanelProps {
   portfolio: Portfolio;
@@ -33,7 +32,6 @@ interface LedgerPanelProps {
   actingSibling: SiblingMember;
   workspaceConnected: boolean;
   onDbUpdate: (db: AppDatabase) => void;
-  onOpenRegisterModal: (prefill: { code?: string; email?: string }) => void;
   onReviewSubmission: (
     submissionId: string,
     payload: {
@@ -73,7 +71,6 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
   actingSibling,
   workspaceConnected,
   onDbUpdate,
-  onOpenRegisterModal,
   onReviewSubmission,
   onManualNudge,
   onToggleDailyReminders,
@@ -445,20 +442,6 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                 Add to Roster
               </button>
             </div>
-            <EmailRegistrationControl
-              email={newSibEmail}
-              recipientName={newSibNick || newSibName}
-              portfolioId={portfolio.id}
-              actingSiblingId={actingSibling.id}
-              isCreator={isCreator}
-              isRetired={isRetired}
-              registeredAccounts={registeredAccounts}
-              referralInvites={referralInvites}
-              workspaceConnected={workspaceConnected}
-              onDbUpdate={onDbUpdate}
-              onOpenRegisterModal={onOpenRegisterModal}
-              testIdPrefix="add-sibling-email"
-            />
           </form>
         )}
 

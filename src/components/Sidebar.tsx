@@ -24,7 +24,6 @@ interface SidebarProps {
   participants?: React.ReactNode;
   onSelectPortfolio: (id: string) => void;
   onSelectActingSibling: (siblingId: string) => void;
-  onOpenRegisterModal: (prefill?: { code?: string; email?: string }) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -41,7 +40,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   participants,
   onSelectPortfolio,
   onSelectActingSibling,
-  onOpenRegisterModal,
   mobileOpen,
   onCloseMobile,
 }) => {
@@ -207,16 +205,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="mt-1 block font-medium text-teal-800">{actingRole}</span>
           </p>
         )}
-        <button
-          type="button"
-          onClick={() => {
-            onCloseMobile();
-            onOpenRegisterModal();
-          }}
-          className="mt-3 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-50 whitespace-nowrap"
-        >
-          Redeem Referral Code
-        </button>
       </div>
     </div>
   );
