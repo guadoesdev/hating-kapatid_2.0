@@ -1,4 +1,3 @@
-import { ParticipantPicker, useDirectory } from './Household';
 import React, { useEffect, useState } from 'react';
 import { getDefaultNextCycleDate } from '../../shared/ledger';
 import type {
@@ -7,7 +6,6 @@ import type {
   PortfolioFrequency,
   ReferralInvite,
   RegisteredAccount,
-  SiblingMember,
 } from '../../shared/types';
 
 export interface EditPortfolioPayload {
@@ -16,7 +14,6 @@ export interface EditPortfolioPayload {
   currency: string;
   frequency: PortfolioFrequency;
   nextCycleAt?: string;
-  members: SiblingMember[];
 }
 
 interface EditPortfolioModalProps {
@@ -47,10 +44,8 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
   const [currency, setCurrency] = useState('PHP');
   const [frequency, setFrequency] = useState<PortfolioFrequency>('one-time');
   const [nextCycleAt, setNextCycleAt] = useState('');
-  const [members, setMembers] = useState<SiblingMember[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const people = useDirectory();
 
   useEffect(() => {
     if (!open || !portfolio) return;
@@ -64,7 +59,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
         ? ''
         : portfolio.nextCycleAt || getDefaultNextCycleDate(freq)
     );
-    setMembers(portfolio.members.map((m) => ({ ...m })));
     setError(null);
     // Keyed by id: a background refresh must not wipe what is being typed.
   }, [open, portfolio?.id]);
@@ -90,16 +84,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
     } else {
       setNextCycleAt((prev) => prev || getDefaultNextCycleDate(nextFreq));
     }
-  };
-
-  const handleMemberChange = (
-    idx: number,
-    field: keyof SiblingMember,
-    value: string
-  ) => {
-    setMembers((prev) =>
-      prev.map((m, i) => (i !== idx ? m : { ...m, [field]: value }))
-    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -131,7 +115,6 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
         currency: cleanCurrency,
         frequency,
         nextCycleAt: frequency !== 'one-time' ? nextCycleAt : undefined,
-        members,
       });
       onClose();
     } catch (err) {
@@ -166,7 +149,7 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
               Edit Portfolio
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Update portfolio name, billing cycle, recurring schedule, or sibling roster.
+              Update portfolio name, billing cycle, or recurring schedule.
             </p>
           </div>
           <button
@@ -286,75 +269,27 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
             )}
           </div>
 
-          {/* Sibling Roster */}
+          {/* Read-only: this window never sends roster data when saving. */}
           <div className="border-t border-slate-200 pt-4">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-900">
-                Sibling Roster ({members.length})
-              </span>
-            </div>
-
-            <ParticipantPicker
-              people={people}
-              selected={members}
-              leadId={portfolio.creatorId}
-              onToggle={(person, included) =>
-                setMembers((prev) =>
-                  included
-                    ? [...prev, portfolio.members.find((m) => m.id === person.id) ??
-                        { id: person.id, name: person.name, nickname: person.name, email: '', role: 'member' }]
-                    : prev.filter((m) => m.id !== person.id)
-                )
-              }
-            />
-
-            <div className="space-y-3">
-              {members.map((m, idx) => {
-                return (
-                  <div key={m.id} className="space-y-1">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                      <input
-                        type="text"
-                        placeholder="Full name"
-                        readOnly
-                        aria-label={`Sibling ${idx + 1} full name`}
-                        value={m.name}
-                        onChange={(e) =>
-                          handleMemberChange(idx, 'name', e.target.value)
-                        }
-                        className="sm:col-span-4 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                        required
-                      />
-                      <input
-                        type="text"
-                        placeholder="Nickname"
-                        readOnly
-                        aria-label={`Sibling ${idx + 1} nickname`}
-                        value={m.nickname}
-                        onChange={(e) =>
-                          handleMemberChange(idx, 'nickname', e.target.value)
-                        }
-                        className="sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                        required
-                      />
-                      <input
-                        type="email"
-                        placeholder="Email (optional)"
-                        aria-label={`Sibling ${idx + 1} email`}
-                        value={m.email}
-                        onChange={(e) =>
-                          handleMemberChange(idx, 'email', e.target.value)
-                        }
-                        className="sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                      />
-                      <div className="sm:col-span-2 flex items-center justify-between text-xs text-slate-500">
-                        <span>{m.id === portfolio.creatorId ? 'Creator' : 'Sibling'}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <h3 className="text-sm font-semibold text-slate-900">Sibling Roster ({portfolio.members.length})</h3>
+            <table className="mt-2 w-full table-fixed text-left text-sm">
+              <thead className="border-b border-slate-200 text-xs text-slate-500">
+                <tr>
+                  <th scope="col" className="w-2/5 py-2 pr-2 font-medium">Name</th>
+                  <th scope="col" className="w-2/5 py-2 pr-2 font-medium">Member ID</th>
+                  <th scope="col" className="w-1/5 py-2 font-medium">Role</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 align-top">
+                {portfolio.members.map((m) => (
+                  <tr key={m.id}>
+                    <td className="break-words py-2 pr-2 text-slate-900">{m.name}</td>
+                    <td className="break-all py-2 pr-2 font-mono text-xs text-slate-600">{m.id}</td>
+                    <td className="py-2 text-slate-600">{m.id === portfolio.creatorId ? 'Bill lead' : 'Sibling'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
 
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">

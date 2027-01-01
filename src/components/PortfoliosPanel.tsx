@@ -595,7 +595,7 @@ export const PortfoliosPanel: React.FC<PortfoliosPanelProps> = ({
                   }}
                   title={
                     isCreator
-                      ? 'Edit portfolio details, schedule, and sibling roster'
+                      ? 'Edit portfolio details and schedule'
                       : 'Only the Portfolio Creator can edit this portfolio'
                   }
                   className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 whitespace-nowrap shrink-0"
