@@ -33,6 +33,7 @@ import { ReferralRegisterModal } from './components/ReferralRegisterModal';
 import { Sidebar } from './components/Sidebar';
 import { ProfileContext } from './lib/workspaceAuth';
 import { Participants } from './components/Household';
+import { AutoRefresh } from './components/AutoRefresh';
 import { TopBar, type ActiveTab } from './components/TopBar';
 
 export default function App() {
@@ -42,7 +43,10 @@ export default function App() {
 
   const [activePortfolioId, setActivePortfolioId] = useState<string>('');
   const [actingSiblingId, setActingSiblingId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('portfolios');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    const tab = window.location.hash.slice(1).split('/')[0];
+    return (['portfolios', 'chat', 'ledger', 'documents', 'connectors'].includes(tab!) ? tab : 'portfolios') as ActiveTab;
+  });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [newPortfolioOpen, setNewPortfolioOpen] = useState(false);
   const [newBillOpen, setNewBillOpen] = useState(false);
@@ -91,7 +95,9 @@ export default function App() {
       .then((state) => {
         if (!mounted) return;
         setDb(state);
+        const saved = window.location.hash.split('/')[1];
         const defaultPort =
+          state.portfolios.find((p) => p.id === saved) ??
           getDefaultNearingDeadlinePortfolio(state.portfolios) ??
           state.portfolios[0] ??
           null;
@@ -118,6 +124,12 @@ export default function App() {
     (db ? getDefaultNearingDeadlinePortfolio(db.portfolios) : null) ??
     db?.portfolios[0] ??
     null;
+
+  // Keep the tab and portfolio in the URL so a browser refresh returns here.
+  useEffect(() => {
+    if (!activePortfolio) return;
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${activeTab}/${activePortfolio.id}`);
+  }, [activeTab, activePortfolio?.id]);
 
   // Keep actingSiblingId valid when switching portfolios
   useEffect(() => {
@@ -344,6 +356,9 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
+      {!loading && (
+        <AutoRefresh current={db} onData={(next) => { setDb(next); setLoadError(null); }} />
+      )}
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}

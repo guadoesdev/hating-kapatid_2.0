@@ -69,7 +69,8 @@ export const EditPortfolioModal: React.FC<EditPortfolioModalProps> = ({
     );
     setMembers(portfolio.members.map((m) => ({ ...m })));
     setError(null);
-  }, [open, portfolio]);
+    // Keyed by id: a background refresh must not wipe what is being typed.
+  }, [open, portfolio?.id]);
 
   useEffect(() => {
     if (!open) return;

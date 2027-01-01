@@ -52,7 +52,7 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
     }
     setCustomShares(initial);
     setError(null);
-  }, [portfolio, open]);
+  }, [portfolio?.id, open]);
 
   if (!open || !portfolio) return null;
 

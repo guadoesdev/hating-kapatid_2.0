@@ -22,7 +22,7 @@ const field =
   'mt-1 h-13 w-full rounded-xl border border-slate-300 px-4 text-base font-normal read-only:bg-slate-100 focus:outline-2 focus:outline-teal-700';
 
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<'loading' | 'out' | 'setup' | 'in'>('loading');
+  const [state, setState] = useState<'loading' | 'out' | 'setup' | 'in' | 'offline'>('loading');
   const [error, setError] = useState('');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,6 +31,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [redeeming, setRedeeming] = useState(false);
 
   const [memberId, setMemberId] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [password, setPassword] = useState('');
 
   const submitPassword = (e: React.FormEvent) => {
@@ -58,7 +59,8 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       startSession(
         (member) =>
           void getProfile(member).then((next) => {
-            setProfile(next);
+            // Keep the same object when nothing changed, so open forms are not reset.
+            setProfile((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
             setState('in');
           }),
         (message) => {
@@ -69,9 +71,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         (id) => {
           setMemberId(id);
           setState('setup');
-        }
+        },
+        // A hiccup while already signed in must not throw you out.
+        () => setState((s) => (s === 'in' ? s : 'offline'))
       ),
-    []
+    [attempt]
   );
 
   if (state === 'in') return <ProfileContext.Provider value={profile}>
@@ -153,7 +157,15 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </form>
           )}
 
-          {state === 'setup' ? null : state === 'loading' ? (
+          {state === 'offline' ? (
+            <div role="alert" className="mt-8 text-sm text-slate-700">
+              <p>You’re still signed in, but the server can’t be reached.</p>
+              <button type="button" className="mt-3 h-13 w-full rounded-xl bg-teal-800 text-base font-semibold text-white"
+                onClick={() => { setState('loading'); setAttempt((n) => n + 1); }}>
+                Try again
+              </button>
+            </div>
+          ) : state === 'setup' ? null : state === 'loading' ? (
             <p role="status" className="mt-8 flex h-13 items-center justify-center gap-3 text-sm text-slate-600">
               <span className="size-4 animate-spin rounded-full border-2 border-slate-300 border-t-teal-700 motion-reduce:animate-none" />
               Checking your sign-in…

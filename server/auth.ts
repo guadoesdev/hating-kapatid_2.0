@@ -35,10 +35,7 @@ async function findMember(userId: string, googleEmail?: string): Promise<Member 
       ({ error } = await table().update({ user_id: userId }).eq('id', data.id));
     }
   }
-  if (error) {
-    console.error('[auth] member lookup failed:', error.message);
-    return;
-  }
+  if (error) throw new Error(error.message);
   if (data?.status === 'active') return { memberId: data.member_id, role: data.role };
 }
 
@@ -60,6 +57,9 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
     // Supabase checks the signature, expiry and that the user still exists.
     const { data, error } = await supabase().auth.getUser(token);
     const user = data.user;
+    if (error && (error.status ?? 500) >= 500) {
+      return res.status(503).json({ error: 'Sign-in service is unavailable. Try again.' });
+    }
     if (error || !user) throw new Error('rejected');
     userId = user.id;
     anonymous = Boolean(user.is_anonymous);
@@ -69,7 +69,13 @@ export const requireMember: express.RequestHandler = async (req, res, next) => {
   } catch {
     return res.status(401).json({ error: 'Your session is invalid or expired. Sign in again.' });
   }
-  const member = await findMember(userId, googleEmail);
+  let member: Member | undefined;
+  try {
+    member = await findMember(userId, googleEmail);
+  } catch (err) {
+    console.error('[auth] member lookup failed:', err);
+    return res.status(503).json({ error: 'Could not check your membership. Try again.' });
+  }
   if (!member) {
     return res.status(403).json({ error: `${googleEmail ?? 'This account'} is not a member of this household.` });
   }

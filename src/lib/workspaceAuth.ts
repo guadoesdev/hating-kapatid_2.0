@@ -53,15 +53,40 @@ function subscribe(listener: (session: Session | null) => void) {
   return () => void listeners.delete(listener);
 }
 
+/** Lets the poller ignore replies that raced with a save. */
+export const writes = { pending: 0, count: 0 };
+let expired = false;
+
 // Attach the Supabase access token to every call to our own API.
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   if (typeof input !== 'string' || !input.startsWith('/api/')) return nativeFetch(input, init);
-  const { data } = await supabase.auth.getSession();
-  if (!data.session) return nativeFetch(input, init);
-  const headers = new Headers(init?.headers);
-  headers.set('Authorization', `Bearer ${data.session.access_token}`);
-  return nativeFetch(input, { ...init, headers });
+  const send = (token?: string) => {
+    const headers = new Headers(init?.headers);
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    return nativeFetch(input, { ...init, headers });
+  };
+  const saving = (init?.method ?? 'GET') !== 'GET' && input !== '/api/session';
+  if (saving) {
+    writes.pending++;
+    writes.count++;
+  }
+  try {
+    const { data } = await supabase.auth.getSession();
+    const res = await send(data.session?.access_token);
+    if (res.status !== 401 || !data.session) return res;
+    // Rejected token: renew once. Sign out only if Supabase says the session is gone.
+    const { data: renewed, error } = await supabase.auth.refreshSession();
+    const retry = renewed.session ? await send(renewed.session.access_token) : res;
+    const gone = error ? (error.status ?? 400) < 500 && error.status !== 429 : retry.status === 401;
+    if (gone) {
+      expired = true;
+      await supabase.auth.signOut({ scope: 'local' });
+    }
+    return retry;
+  } finally {
+    if (saving) writes.pending--;
+  }
 };
 
 const returnParams = () =>
@@ -192,16 +217,33 @@ export async function signInWithGoogleWorkspace(): Promise<void> {
 export function startSession(
   onReady: (member: { memberId: string; role: string }) => void,
   onSignedOut: (error?: string) => void,
-  onNeedsPassword: (memberId: string) => void
+  onNeedsPassword: (memberId: string) => void,
+  onUnreachable: () => void
 ) {
   const redirectError = new URLSearchParams(window.location.search).get('error_description');
+  let checked = '';
   return subscribe(async (session) => {
     if (redeeming) return;
-    if (!session) return onSignedOut(redirectError ?? undefined);
-    const res = await fetch('/api/session', { method: 'POST' });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) return session.user.is_anonymous ? onNeedsPassword(data.memberId) : onReady(data);
-    onSignedOut(data.error ?? `Sign-in check failed (${res.status}).`);
+    if (!session) {
+      checked = '';
+      // Supabase keeps the stored session when it merely could not reach the server.
+      if (localStorage.getItem('sb-tyjrksucwqesadsaigql-auth-token')) return onUnreachable();
+      return onSignedOut(expired ? 'Your session expired. Sign in again.' : (redirectError ?? undefined));
+    }
+    const token = session.access_token;
+    if (token === checked) return;
+    checked = token;
+    for (const wait of [0, 1500, 4000]) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      const res = await fetch('/api/session', { method: 'POST' }).catch(() => null);
+      if (!res || res.status >= 500 || res.status === 429) continue;
+      if (res.status === 401) return; // Handled by the fetch wrapper above.
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return session.user.is_anonymous ? onNeedsPassword(data.memberId) : onReady(data);
+      return onSignedOut(data.error ?? `Sign-in check failed (${res.status}).`);
+    }
+    checked = '';
+    onUnreachable();
   });
 }
 
