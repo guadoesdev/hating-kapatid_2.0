@@ -32,6 +32,7 @@ import { PortfoliosPanel } from './components/PortfoliosPanel';
 import { ReferralRegisterModal } from './components/ReferralRegisterModal';
 import { Sidebar } from './components/Sidebar';
 import { ProfileContext } from './lib/workspaceAuth';
+import { Participants } from './components/Household';
 import { TopBar, type ActiveTab } from './components/TopBar';
 
 export default function App() {
@@ -129,7 +130,7 @@ export default function App() {
 
   // You act as yourself unless the server allows switching.
   const profile = useContext(ProfileContext);
-  const actingId = profile && !profile.canSwitch ? profile.memberId : actingSiblingId;
+  const actingId = profile?.memberId ?? actingSiblingId;
   const actingSibling =
     activePortfolio?.members.find((m) => m.id === actingId) ??
     (activePortfolio && profile
@@ -387,8 +388,26 @@ export default function App() {
             actingSiblingId={actingSibling.id}
             onSelectPortfolio={handleSelectPortfolio}
             onSelectActingSibling={setActingSiblingId}
-            canSwitchMember={Boolean(profile?.canSwitch)}
+            canSwitchMember={false}
             actingName={actingSibling.nickname}
+            participants={
+              <Participants
+                key={`${activePortfolio.id}:${activePortfolio.members.map((m) => m.id).join()}`}
+                members={activePortfolio.members}
+                leadId={activePortfolio.creatorId}
+                canEdit={actingSibling.id === activePortfolio.creatorId}
+                onSave={async (people) => {
+                  const res = await updatePortfolioSettings(activePortfolio.id, {
+                    actingSiblingId: actingSibling.id,
+                    members: people.map(
+                      (p) => activePortfolio.members.find((m) => m.id === p.id) ??
+                        { id: p.id, name: p.name, nickname: p.name, email: '', role: 'member' as const }
+                    ),
+                  });
+                  setDb(res.db);
+                }}
+              />
+            }
             actingRole={
               actingSibling.id === activePortfolio.creatorId
                 ? 'Bill lead (creator) of this portfolio'

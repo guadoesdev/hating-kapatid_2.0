@@ -1,5 +1,6 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { ProfileContext } from '../lib/workspaceAuth';
+import { useDirectory } from './Household';
 import { getDefaultNextCycleDate } from '../../shared/ledger';
 import type { PortfolioFrequency, SiblingMember } from '../../shared/types';
 
@@ -16,30 +17,6 @@ interface CreatePortfolioModalProps {
   }) => Promise<void>;
 }
 
-const DEFAULT_MEMBERS: SiblingMember[] = [
-  {
-    id: 'sib-mara',
-    name: 'Mara Santos',
-    nickname: 'Ate Mara',
-    email: 'mara.santos@household.local',
-    role: 'creator',
-  },
-  {
-    id: 'sib-paolo',
-    name: 'Paolo Santos',
-    nickname: 'Kuya Paolo',
-    email: 'paolo.santos@household.local',
-    role: 'member',
-  },
-  {
-    id: 'sib-bea',
-    name: 'Bea Santos',
-    nickname: 'Bunso Bea',
-    email: 'bea.santos@household.local',
-    role: 'member',
-  },
-];
-
 export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
   open,
   onClose,
@@ -50,26 +27,18 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
   const [currency, setCurrency] = useState('PHP');
   const [frequency, setFrequency] = useState<PortfolioFrequency>('one-time');
   const [nextCycleAt, setNextCycleAt] = useState('');
-  const [members, setMembers] = useState<SiblingMember[]>(DEFAULT_MEMBERS);
+  const [members, setMembers] = useState<SiblingMember[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const profile = useContext(ProfileContext);
+  const people = useDirectory();
 
   // List yourself first: whoever creates the portfolio is its bill lead.
   useEffect(() => {
     if (!open || !profile) return;
-    const self = DEFAULT_MEMBERS.find((m) => m.id === profile.memberId) ?? {
-      id: profile.memberId,
-      name: profile.name,
-      nickname: profile.name,
-      email: profile.email ?? '',
-      role: 'member' as const,
-    };
-    setMembers([
-      { ...self, role: 'creator' },
-      ...DEFAULT_MEMBERS.filter((m) => m.id !== self.id).map((m) => ({ ...m, role: 'member' as const })),
-    ]);
-  }, [open, profile]);
+    const name = people.find((p) => p.id === profile.memberId)?.name ?? profile.name;
+    setMembers([{ id: profile.memberId, name, nickname: name, email: '', role: 'creator' }]);
+  }, [open, profile, people]);
 
   if (!open) return null;
 
@@ -269,74 +238,19 @@ export const CreatePortfolioModal: React.FC<CreatePortfolioModalProps> = ({
             </p>
           )}
 
-          {/* Sibling Roster */}
-          <div className="border-t border-slate-200 pt-4">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-900">
-                Sibling Roster ({members.length})
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setMembers((prev) => [
-                    ...prev,
-                    {
-                      id: `sib-${Date.now()}`,
-                      name: '',
-                      nickname: '',
-                      email: '',
-                      role: 'member',
-                    },
-                  ])
-                }
-                className="text-xs font-medium text-teal-800 hover:underline"
-              >
-                + Add Sibling
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {members.map((m, idx) => (
-                <div
-                  key={m.id}
-                  className="grid grid-cols-1 gap-2 sm:grid-cols-12"
-                >
-                  <input
-                    type="text"
-                    placeholder="Full name"
-                    value={m.name}
-                    onChange={(e) =>
-                      handleMemberChange(idx, 'name', e.target.value)
-                    }
-                    className="sm:col-span-4 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                    required
-                  />
-                  <input
-                    type="text"
-                    placeholder="Nickname"
-                    value={m.nickname}
-                    onChange={(e) =>
-                      handleMemberChange(idx, 'nickname', e.target.value)
-                    }
-                    className="sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                    required
-                  />
-                  <input
-                    type="email"
-                    placeholder="Email (optional)"
-                    value={m.email}
-                    onChange={(e) =>
-                      handleMemberChange(idx, 'email', e.target.value)
-                    }
-                    className="sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                  />
-                  <span className="sm:col-span-2 flex items-center text-xs text-slate-500">
-                    {idx === 0 ? 'Bill lead (you)' : 'Sibling'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+          <fieldset className="border-t border-slate-200 pt-4">
+            <legend className="text-sm font-semibold text-slate-900">Participants ({members.length})</legend>
+            <p className="mb-2 text-xs text-slate-500">Only these people can see this portfolio.</p>
+            {people.map((p) => (
+              <label key={p.id} className="flex min-h-10 items-center gap-2 text-sm">
+                <input type="checkbox" checked={members.some((m) => m.id === p.id)} disabled={p.id === profile?.memberId}
+                  onChange={(e) => setMembers((list) => e.target.checked
+                    ? [...list, { id: p.id, name: p.name, nickname: p.name, email: '', role: 'member' }]
+                    : list.filter((m) => m.id !== p.id))} />
+                {p.name}{p.id === profile?.memberId && ' (you, bill lead)'}
+              </label>
+            ))}
+          </fieldset>
 
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <button

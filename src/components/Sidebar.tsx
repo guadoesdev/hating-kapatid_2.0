@@ -21,6 +21,7 @@ interface SidebarProps {
   canSwitchMember: boolean;
   actingName: string;
   actingRole: string;
+  participants?: React.ReactNode;
   onSelectPortfolio: (id: string) => void;
   onSelectActingSibling: (siblingId: string) => void;
   onOpenRegisterModal: (prefill?: { code?: string; email?: string }) => void;
@@ -37,6 +38,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   canSwitchMember,
   actingName,
   actingRole,
+  participants,
   onSelectPortfolio,
   onSelectActingSibling,
   onOpenRegisterModal,
@@ -174,6 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sibling Role / Perspective Switcher */}
       <div className="border-t border-slate-200 bg-slate-50/70 p-4">
+        {participants}
         {canSwitchMember ? (
           <>
             <label

@@ -1,3 +1,4 @@
+import { ViewAsBar } from './components/Household';
 import React, { useEffect, useState } from 'react';
 import { createPassword, signInWithPassword, getProfile, ProfileContext, type Profile, startSession, signInWithCode, signInWithGoogle, signOutWorkspace } from './lib/workspaceAuth';
 
@@ -73,7 +74,10 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     []
   );
 
-  if (state === 'in') return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
+  if (state === 'in') return <ProfileContext.Provider value={profile}>
+      <ViewAsBar />
+      {children}
+    </ProfileContext.Provider>;
 
   return (
     <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-white lg:grid-cols-[1.1fr_1fr] lg:grid-rows-1">

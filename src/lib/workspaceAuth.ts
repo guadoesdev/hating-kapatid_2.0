@@ -238,6 +238,7 @@ export async function disconnectGmail(): Promise<void> {
 
 /** Ends the session on this device: server cookie first, then the Supabase session. */
 export async function signOutWorkspace(): Promise<void> {
+  document.cookie = 'hk_view=; path=/api; Max-Age=0';
   const res = await nativeFetch('/api/logout', { method: 'POST' });
   if (!res.ok) throw new Error('Could not clear the session.');
   const { error } = await supabase.auth.signOut({ scope: 'local' });
@@ -248,6 +249,7 @@ export async function signOutWorkspace(): Promise<void> {
 
 export interface Profile {
   canSwitch?: boolean;
+  viewingAs?: boolean;
   memberId: string;
   role: string;
   name: string;

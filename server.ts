@@ -25,6 +25,7 @@ import type {
   SplitMode,
 } from './shared/types';
 import { adminOnly, createInvite, listInvites, revokeInvite } from './server/invites';
+import { directory, guardPortfolios } from './server/visibility';
 import { setPassword } from './server/password';
 import { redeemInvite } from './server/redeem';
 import { runScopedGmailCrossCheck } from './server/gmailTool';
@@ -136,6 +137,8 @@ async function bootstrap() {
   app.post('/api/logout', (_req, res) => void res.clearCookie('hk_session', { path: '/api' }).status(204).end());
   app.use('/api', requireMember);
   app.post('/api/account/password', setPassword);
+  app.use('/api', guardPortfolios);
+  app.get('/api/directory', async (_req, res) => void res.json(await directory()));
   app.get('/api/admin/invites', adminOnly, listInvites);
   app.post('/api/admin/invites', adminOnly, createInvite);
   app.post('/api/admin/invites/revoke', adminOnly, revokeInvite);

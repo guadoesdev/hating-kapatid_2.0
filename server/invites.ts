@@ -1,7 +1,7 @@
 import { createHash, randomInt } from 'node:crypto';
 import type express from 'express';
 import { supabase } from './auth';
-import { loadDb } from './store';
+import { directory } from './visibility';
 
 const ADMIN_MEMBER_ID = 'sib-mara';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -17,13 +17,12 @@ export const adminOnly: express.RequestHandler = (_req, res, next) => {
 };
 
 export const listInvites: express.RequestHandler = async (_req, res) => {
-  const db = await loadDb();
   const rows = check(await supabase().from('household_members').select('member_id, status, user_id')) ?? [];
   const open = check(
     await supabase().from('invites').select('member_id, expires_at')
       .is('used_at', null).is('revoked_at', null).gt('expires_at', new Date().toISOString())
   ) ?? [];
-  const names = new Map(db.portfolios.flatMap((p) => p.members).map((m) => [m.id, m.name]));
+  const names = new Map((await directory()).map((m) => [m.id, m.name]));
   rows.forEach((r) => names.has(r.member_id) || names.set(r.member_id, r.member_id));
   names.delete(ADMIN_MEMBER_ID);
   res.json(
@@ -49,9 +48,8 @@ async function cancelCodes(memberId: string) {
 
 export const createInvite: express.RequestHandler = async (req, res) => {
   const memberId = String(req.body?.memberId ?? '');
-  const db = await loadDb();
   // A code for the admin's own member would hand out approval rights.
-  if (memberId === ADMIN_MEMBER_ID || !db.portfolios.some((p) => p.members.some((m) => m.id === memberId))) {
+  if (memberId === ADMIN_MEMBER_ID || !(await supabase().from('household_members').select('member_id').eq('member_id', memberId).maybeSingle()).data) {
     return res.status(400).json({ error: 'Unknown member.' });
   }
   check(await supabase().from('household_members').upsert({ member_id: memberId, status: 'active' }, { onConflict: 'member_id' }));
